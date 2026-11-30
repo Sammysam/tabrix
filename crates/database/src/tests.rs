@@ -21,6 +21,7 @@ const PG_INDEXES: &str = include_str!("../tests/fixtures/reference_pg_indexes.tx
 /// Columns this project adds on purpose (approved deviations), appended after the reference's.
 const APPROVED_EXTRA_COLUMNS: &[(&str, &str, bool)] = &[
     ("bills", "amountPaid", true),         // D13
+    ("users", "email", false),             // D84
     ("payments", "status", true),          // D18
     ("invoices", "amountCredited", true),  // D21
     ("bills", "amountCredited", true),     // D21
@@ -64,6 +65,10 @@ const APPROVED_EXTRA_TABLES: &[&str] = &[
     "credit_notes",
     "estimates",
     "estimate_lines",
+    "recurring_invoices",
+    "recurring_invoice_items",
+    "us_state_registrations",
+    "us_state_reciprocity",
     "bank_reconciliations",
     "reconciled_lines",
     "tax_codes",
@@ -85,7 +90,10 @@ const APPROVED_EXTRA_TABLES: &[&str] = &[
     "session_cutoffs",
     "conversions",
     "conversion_items",
-]; // D21, D22, D26, D27, D37, D38, D41, D42, D43, D49, D52, D59
+    "us_localities",
+    // D83: payroll paid before TallyCheck.
+    "us_payroll_prior",
+]; // D21, D22, D26, D27, D37, D38, D41, D42, D43, D49, D52, D59, D69
 
 async fn sqlite_columns(db: &Db, table: &str) -> AppResult<Vec<(String, bool)>> {
     let rows: Vec<(String, i64, i64)> =
@@ -248,18 +256,24 @@ async fn seeds_match_reference_migrations() -> AppResult<()> {
         sqlx::query_as(r#"SELECT "name", "permissions", "isSystem" FROM "roles" ORDER BY rowid"#)
             .fetch_all(db.read())
             .await?;
-    let all: Vec<&str> = app_core::permissions::keys().collect();
+    // D80 appends `ledger:post` to the roles that could post; the order of a role's keys is free.
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    let all: Vec<String> = app_core::permissions::keys().map(str::to_string).collect();
     let admin: Vec<String> = serde_json_array(&roles[0].1);
     assert_eq!(roles[0].0, "Admin");
-    assert_eq!(admin, all);
+    assert_eq!(sorted(admin), sorted(all.clone()));
     assert_eq!(roles[0].2, 1);
     let accountant: Vec<String> = serde_json_array(&roles[1].1);
-    assert_eq!(accountant, all.iter().filter(|k| **k != "users").map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!(sorted(accountant), sorted(all.into_iter().filter(|k| k != "users").collect()));
     assert_eq!(serde_json_array(&roles[2].1), vec!["dashboard", "ledger", "reports"]);
 
     let inv: i64 =
         sqlx::query_scalar(r#"SELECT "value" FROM "counters" WHERE "key" = 'INV'"#).fetch_one(db.read()).await?;
-    assert_eq!(inv, 8999);
+    // D72: the reference seeded 8999 (INV-9000); a fresh install starts at INV-0001.
+    assert_eq!(inv, 0);
 
     let settings = settings::find_all(&db).await?;
     // D25: the seeded customer details are blanked on a fresh install.
@@ -511,5 +525,43 @@ async fn an_older_database_is_copied_before_it_is_upgraded() -> AppResult<()> {
     let db = Db::open(&path).await?;
     db.close().await;
     assert!(Db::snapshot_before_upgrade(&path, &copies).await?.is_none(), "up to date: nothing copied");
+    Ok(())
+}
+
+/// D74: an installation that applied the baseline before its seed rows were cleaned opens; a
+/// checksum that is neither the old nor the current one is still refused.
+#[tokio::test]
+async fn cleaned_baseline_is_accepted_only_from_the_old_file() -> AppResult<()> {
+    let dir = tempfile::tempdir().map_err(AppError::internal)?;
+    let path = dir.path().join("t.db");
+    let set_checksum = |bytes: Vec<u8>| {
+        let path = path.clone();
+        async move {
+            let db = Db::open(&path).await?;
+            sqlx::query("UPDATE _sqlx_migrations SET checksum = ?1 WHERE version = ?2")
+                .bind(bytes)
+                .bind(BASELINE_VERSION)
+                .execute(db.write())
+                .await?;
+            db.close().await;
+            AppResult::Ok(())
+        }
+    };
+    let old: Vec<u8> = (0..BASELINE_CHECKSUM_BEFORE_D74.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&BASELINE_CHECKSUM_BEFORE_D74[i..i + 2], 16).map_err(AppError::internal))
+        .collect::<AppResult<_>>()?;
+    set_checksum(old).await?;
+    let db = Db::open(&path).await?;
+    let now: Vec<u8> = sqlx::query_scalar("SELECT checksum FROM _sqlx_migrations WHERE version = ?1")
+        .bind(BASELINE_VERSION)
+        .fetch_one(db.read())
+        .await?;
+    let current = MIGRATOR.iter().find(|m| m.version == BASELINE_VERSION).map(|m| m.checksum.to_vec());
+    assert_eq!(Some(now), current, "the old checksum was replaced by the cleaned file's");
+    db.close().await;
+
+    set_checksum(vec![0u8; 48]).await?;
+    assert!(Db::open(&path).await.is_err(), "an unknown baseline checksum must still be refused");
     Ok(())
 }

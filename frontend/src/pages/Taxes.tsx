@@ -6,6 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import Dialog from '../components/desktop/Dialog';
 import { useCommand } from '../lib/commands';
 import { region, regionFromSettings, setRegion } from '../lib/region';
+import { isLongTerm } from '../lib/accountChoices';
 import type { TaxCode, TaxKind } from '../lib/taxes';
 
 /**
@@ -15,13 +16,18 @@ import type { TaxCode, TaxKind } from '../lib/taxes';
  * - Withholding: tax a payer holds back from a payment for the tax office.
  */
 
-interface Account { id: string; code: string; name: string; type: string; isActive: boolean }
+interface Account { id: string; code: string; name: string; type: string; isActive: boolean; subtype?: string | null }
 interface Part { taxCodeId: string; isCompound: boolean }
+
+/** D75: payroll and income-tax accounts are never offered as a sales / purchase tax account guess. */
+const PAYROLL = /withh|payroll|income tax|social security|medicare|futa|suta|unemployment|epf|etf|paye|stamp|401|section 125|disability|leave|local income|salar|wage/i;
+const isSalesTaxAccount = (a: Account) => /tax|vat|gst/i.test(a.name) && !PAYROLL.test(a.name);
+const isWithholdingAccount = (a: Account) => /withholding tax|wht/i.test(a.name) && !/federal|state|local|income/i.test(a.name);
 
 const KIND_LABEL: Record<TaxKind, string> = { STANDARD: 'Standard', GROUP: 'Group', WITHHOLDING: 'Withholding' };
 const emptyForm = {
   name: '', kind: 'STANDARD' as TaxKind, rate: '', description: '', salesAccountId: '', purchaseAccountId: '',
-  isActive: true, components: [] as Part[],
+  purchaseTaxRecoverable: true, isActive: true, components: [] as Part[],
 };
 
 export default function Taxes() {
@@ -59,16 +65,17 @@ export default function Taxes() {
 
   const guess = (kind: TaxKind) => {
     const [sales, purchase] = choices(kind);
-    const match = (list: Account[], re: RegExp) => list.find((a) => re.test(a.name))?.id ?? '';
+    const match = (list: Account[], ok: (a: Account) => boolean) => list.find(ok)?.id ?? '';
     return kind === 'WITHHOLDING'
-      ? { salesAccountId: match(sales, /withh|wht/i), purchaseAccountId: match(purchase, /withh|wht/i) }
-      : { salesAccountId: match(sales, /tax|vat|gst/i), purchaseAccountId: match(purchase, /tax|vat|gst/i) };
+      ? { salesAccountId: match(sales, isWithholdingAccount), purchaseAccountId: match(purchase, isWithholdingAccount) }
+      : { salesAccountId: match(sales, isSalesTaxAccount), purchaseAccountId: match(purchase, isSalesTaxAccount) };
   };
 
   const startNew = () => {
     setEditing(null);
     setError('');
-    setForm({ ...emptyForm, ...guess('STANDARD') });
+    // D79: US sales tax paid to vendors is part of the cost; VAT / GST is claimed back.
+    setForm({ ...emptyForm, ...guess('STANDARD'), purchaseTaxRecoverable: region().country !== 'US' });
     setShowForm(true);
   };
   useCommand('new', startNew);
@@ -82,7 +89,7 @@ export default function Taxes() {
     setForm({
       name: c.name, kind: c.kind, rate: String(c.rate), description: c.description ?? '',
       salesAccountId: c.salesAccountId, purchaseAccountId: c.purchaseAccountId, isActive: c.isActive,
-      components: c.components,
+      purchaseTaxRecoverable: c.purchaseTaxRecoverable !== false, components: c.components,
     });
     setShowForm(true);
   };
@@ -94,21 +101,23 @@ export default function Taxes() {
     try {
       const taken = new Set(accounts.map((a) => a.code));
       const pick = (preferred: string[]) => preferred.find((c) => !taken.has(c)) ?? '';
-      const pair = form.kind === 'WITHHOLDING'
+      // D75: codes outside 2300–2390, which US payroll uses for its own payable accounts.
+      const us = region().country === 'US';
+      const pair: { code: string; name: string; type: string; subtype: string }[] = form.kind === 'WITHHOLDING'
         ? [
           { code: pick(['1450', '1460', '1470']), name: 'Withholding Tax Receivable', type: 'ASSET', subtype: 'current_asset' },
-          { code: pick(['2350', '2360', '2370']), name: 'Withholding Tax Payable', type: 'LIABILITY', subtype: 'current_liability' },
+          { code: pick(['2450', '2460', '2470']), name: 'Withholding Tax Payable', type: 'LIABILITY', subtype: 'current_liability' },
         ]
         : [
-          { code: pick(['2300', '2310', '2390']), name: 'Tax Payable', type: 'LIABILITY', subtype: 'current_liability' },
-          { code: pick(['1400', '1410', '1490']), name: 'Tax Receivable', type: 'ASSET', subtype: 'current_asset' },
+          { code: pick(['2400', '2410', '2420']), name: us ? 'Sales Tax Payable' : 'Tax Payable', type: 'LIABILITY', subtype: 'current_liability' },
+          { code: pick(['1400', '1410', '1490']), name: us ? 'Sales Tax Receivable' : 'Tax Receivable', type: 'ASSET', subtype: 'current_asset' },
         ];
+      // D79: tax that is part of the cost needs no receivable account.
+      if (form.kind === 'STANDARD' && !form.purchaseTaxRecoverable) pair.pop();
       const made = await Promise.all(pair.map((a) => api.post('/accounts', a)));
       await loadAccounts();
       const [first, second] = made.map((r) => r.data.id);
-      setForm((f) => (f.kind === 'WITHHOLDING'
-        ? { ...f, salesAccountId: first, purchaseAccountId: second }
-        : { ...f, salesAccountId: first, purchaseAccountId: second }));
+      setForm((f) => ({ ...f, salesAccountId: first, purchaseAccountId: second ?? f.purchaseAccountId }));
     } catch (e) {
       setError(errMsg(e, 'Could not add the tax accounts'));
     } finally {
@@ -133,8 +142,10 @@ export default function Taxes() {
       const body = form.kind === 'GROUP'
         ? { ...common, kind: form.kind, components: form.components }
         : {
-          ...common, kind: form.kind, rate: Number(form.rate),
-          salesAccountId: form.salesAccountId, purchaseAccountId: form.purchaseAccountId,
+          ...common, kind: form.kind, rate: Number(form.rate), salesAccountId: form.salesAccountId,
+          ...(form.kind === 'STANDARD' && !form.purchaseTaxRecoverable
+            ? { purchaseTaxRecoverable: false }
+            : { purchaseAccountId: form.purchaseAccountId, ...(form.kind === 'STANDARD' ? { purchaseTaxRecoverable: true } : {}) }),
         };
       if (editing) await api.patch(`/tax-codes/${editing}`, body);
       else await api.post('/tax-codes', body);
@@ -161,10 +172,18 @@ export default function Taxes() {
   };
 
   const lineCodes = codes.filter((c) => c.isActive && c.kind !== 'WITHHOLDING');
-  const [salesChoices, purchaseChoices] = choices(form.kind);
+  // D76: payroll accounts, money and receivables are never offered for tax (the chosen one is kept).
+  // N6: never Accounts Payable, a credit card, a loan or staff deductions either.
+  const fits = (a: Account, chosen: string) => a.id === chosen
+    || ((form.kind === 'WITHHOLDING' ? isWithholdingAccount(a) || !PAYROLL.test(a.name) : !PAYROLL.test(a.name))
+      && !(a.type === 'ASSET' && Number(a.code) < 1200)
+      && !(a.type === 'LIABILITY' && (a.code === '2000' || isLongTerm(a) || /card|staff deduction|accounts payable/i.test(a.name))));
+  const [salesChoices, purchaseChoices] = choices(form.kind).map((list, n) =>
+    list.filter((a) => fits(a, n === 0 ? form.salesAccountId : form.purchaseAccountId))) as [Account[], Account[]];
   const hasAccounts = form.kind === 'WITHHOLDING'
-    ? accounts.some((a) => /withh|wht/i.test(a.name))
-    : accounts.some((a) => a.type === 'LIABILITY' && /tax|vat|gst/i.test(a.name));
+    ? accounts.some((a) => a.isActive && isWithholdingAccount(a))
+    : accounts.some((a) => a.isActive && a.type === 'LIABILITY' && isSalesTaxAccount(a));
+  const us = region().country === 'US';
 
   return (
     <div>
@@ -180,7 +199,7 @@ export default function Taxes() {
           <form onSubmit={submit} className="form-grid" style={{ gridTemplateColumns: '2fr 1fr 1fr' }} aria-label="Tax code">
             <label className="text-xs font-medium text-gray-600">
               Name (as printed on invoices)
-              <input className="mt-1" required maxLength={60} placeholder="e.g. VAT 18%" value={form.name}
+              <input className="mt-1" required maxLength={60} placeholder={us ? 'e.g. Sales tax 6.25%' : 'e.g. VAT 18%'} value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </label>
             <label className="text-xs font-medium text-gray-600">
@@ -194,7 +213,7 @@ export default function Taxes() {
             {form.kind !== 'GROUP' ? (
               <label className="text-xs font-medium text-gray-600">
                 Rate %
-                <input className="mt-1" required type="number" min="0" max="100" step="0.0001" placeholder="e.g. 18" value={form.rate}
+                <input className="mt-1" required type="number" min="0" max="100" step="0.0001" placeholder={us ? 'e.g. 6.25' : 'e.g. 18'} value={form.rate}
                   onChange={(e) => setForm({ ...form, rate: e.target.value })} />
               </label>
             ) : <span />}
@@ -234,18 +253,34 @@ export default function Taxes() {
                     {salesChoices.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
                   </select>
                 </label>
-                <label className="text-xs font-medium text-gray-600" style={{ gridColumn: 'span 2' }}>
-                  {form.kind === 'WITHHOLDING' ? 'Withheld from vendors goes to (a liability)' : 'Tax on purchases goes to'}
-                  <select className="mt-1" required value={form.purchaseAccountId} onChange={(e) => setForm({ ...form, purchaseAccountId: e.target.value })} aria-label="Purchase tax account">
-                    <option value="">Choose an account…</option>
-                    {purchaseChoices.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
-                  </select>
-                </label>
+                {form.kind === 'STANDARD' && !form.purchaseTaxRecoverable ? (
+                  <p className="text-xs text-gray-600 self-end pb-2" style={{ gridColumn: 'span 2' }}>
+                    Tax you pay on purchases is added to the cost of what you buy (as US sales tax is), and is not
+                    taken off the tax you owe.
+                  </p>
+                ) : (
+                  <label className="text-xs font-medium text-gray-600" style={{ gridColumn: 'span 2' }}>
+                    {form.kind === 'WITHHOLDING' ? 'Withheld from vendors goes to (a liability)' : 'Tax on purchases is claimed back through'}
+                    <select className="mt-1" required value={form.purchaseAccountId} onChange={(e) => setForm({ ...form, purchaseAccountId: e.target.value })} aria-label="Purchase tax account">
+                      <option value="">Choose an account…</option>
+                      {purchaseChoices.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                    </select>
+                  </label>
+                )}
+                {form.kind === 'STANDARD' && (
+                  <label className="flex items-center gap-2 text-xs text-gray-700" style={{ gridColumn: '1 / -1' }}>
+                    <input type="checkbox" checked={form.purchaseTaxRecoverable}
+                      onChange={(e) => setForm({ ...form, purchaseTaxRecoverable: e.target.checked })} aria-label="Tax on purchases can be claimed back" />
+                    Tax paid on purchases can be claimed back (VAT / GST). Leave this off for US sales tax.
+                  </label>
+                )}
                 {!hasAccounts && (
                   <p className="text-xs text-gray-600" style={{ gridColumn: '1 / -1' }}>
-                    No {form.kind === 'WITHHOLDING' ? 'withholding' : ''} tax accounts in the chart yet.{' '}
+                    No {form.kind === 'WITHHOLDING' ? 'withholding tax' : us ? 'sales tax' : 'tax'} accounts in the chart yet.{' '}
                     <button type="button" className="btn-link" disabled={busy} onClick={createAccounts}>
-                      {form.kind === 'WITHHOLDING' ? 'Add Withholding Tax Receivable and Payable' : 'Add Tax Payable and Tax Receivable'}
+                      {form.kind === 'WITHHOLDING' ? 'Add Withholding Tax Receivable and Payable'
+                        : !form.purchaseTaxRecoverable ? (us ? 'Add Sales Tax Payable' : 'Add Tax Payable')
+                          : us ? 'Add Sales Tax Payable and Sales Tax Receivable' : 'Add Tax Payable and Tax Receivable'}
                     </button>
                   </p>
                 )}
@@ -277,7 +312,9 @@ export default function Taxes() {
           { header: 'Rate', accessor: (c) => `${c.rate}%` },
           { header: 'Posts to', accessor: (c) => (c.kind === 'GROUP'
             ? c.components.map((p) => `${codeName(p.taxCodeId)}${p.isCompound ? ' (compound)' : ''}`).join(' + ')
-            : `${label(c.salesAccountId)} / ${label(c.purchaseAccountId)}`) },
+            : c.kind === 'STANDARD' && c.purchaseTaxRecoverable === false
+              ? `${label(c.salesAccountId)} / purchases: in the cost`
+              : `${label(c.salesAccountId)} / ${label(c.purchaseAccountId)}`) },
           { header: 'Status', accessor: (c) => <StatusBadge status={c.isActive ? 'ACTIVE' : 'LEFT'} /> },
           { header: 'Actions', accessor: (c) => (
             <span className="space-x-3">

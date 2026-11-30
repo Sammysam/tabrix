@@ -5,6 +5,8 @@ import PageHeader from '../components/PageHeader';
 import StatusBadge from '../components/StatusBadge';
 import { amt } from '../lib/payroll';
 import { fmtDate } from '../lib/region';
+import { isMoney } from '../lib/accountChoices';
+import { askConfirm } from '../lib/confirm';
 import { US_REMIT_LABEL, US_RUN_STATUS_HELP, usd, type UsLine, type UsRemitType, type UsRunDetail } from '../lib/usPayroll';
 
 interface Account { id: string; code: string; name: string; type: string }
@@ -30,7 +32,7 @@ export default function UsPayrollRun() {
 
   const [addEmployeeId, setAddEmployeeId] = useState('');
   const [payForm, setPayForm] = useState({ paymentAccountId: '', date: '' });
-  const [remitForm, setRemitForm] = useState({ type: 'FORM_941' as UsRemitType, paymentAccountId: '', date: today(), amount: '', reference: '' });
+  const [remitForm, setRemitForm] = useState({ type: 'FORM_941' as UsRemitType, paymentAccountId: '', date: today(), amount: '', reference: '', state: '' });
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -113,6 +115,12 @@ export default function UsPayrollRun() {
   }
 
   const isDraft = run.status === 'DRAFT';
+  // For STATE_LEAVE the "state" is the program (e.g. CA_SDI).
+  const perState = remitForm.type === 'SUTA' || remitForm.type === 'STATE_INCOME_TAX' || remitForm.type === 'STATE_LEAVE' || remitForm.type === 'LOCAL_TAX';
+  const leaveName = (programId: string) => run?.lines.flatMap((l) => l.leave ?? []).find((c) => c.id === programId)?.name ?? programId;
+  const localName = (code: string) => run?.lines.flatMap((l) => l.local ?? []).find((c) => c.id === code)?.name ?? code;
+  const where = (type: string, st: string) => (type === 'STATE_LEAVE' ? leaveName(st) : type === 'LOCAL_TAX' ? localName(st) : st);
+  const remitStates = run ? run.taxes.filter((t) => t.type === remitForm.type && t.state && t.outstanding > 0).map((t) => t.state as string) : [];
   const live = run.status === 'POSTED' || run.status === 'PAID';
   const inRun = new Set(run.lines.map((l) => l.employeeId));
   const addable = employees.filter((e) => !inRun.has(e.id));
@@ -134,18 +142,18 @@ export default function UsPayrollRun() {
             {isDraft && (
               <>
                 <button className="btn btn-primary" disabled={busy || run.lines.length === 0}
-                  onClick={() => window.confirm('Post this pay run to the ledger? Lines can no longer be edited afterwards.') && act(() => api.post(`/payroll/us/runs/${id}/post`), 'Could not post the run')}>
+                  onClick={async () => (await askConfirm('Post this pay run to the ledger? Lines can no longer be edited afterwards.')) && act(() => api.post(`/payroll/us/runs/${id}/post`), 'Could not post the run')}>
                   Post to ledger
                 </button>
                 <button className="btn btn-danger" disabled={busy}
-                  onClick={() => window.confirm('Delete this draft pay run?') && act(async () => { await api.delete(`/payroll/us/runs/${id}`); navigate('/payroll/us'); }, 'Could not delete the run')}>
+                  onClick={async () => (await askConfirm('Delete this draft pay run?')) && act(async () => { await api.delete(`/payroll/us/runs/${id}`); navigate('/payroll/us'); }, 'Could not delete the run')}>
                   Delete draft
                 </button>
               </>
             )}
             {live && (
               <button className="btn btn-danger" disabled={busy}
-                onClick={() => window.confirm('Void this pay run? Every ledger entry it made (posting, net pay, tax deposits) will be reversed.') && act(() => api.post(`/payroll/us/runs/${id}/void`), 'Could not void the run')}>
+                onClick={async () => (await askConfirm('Void this pay run? Every ledger entry it made (posting, net pay, tax deposits) will be reversed.')) && act(() => api.post(`/payroll/us/runs/${id}/void`), 'Could not void the run')}>
                 Void
               </button>
             )}
@@ -194,7 +202,7 @@ export default function UsPayrollRun() {
                   <span className="text-xs font-medium text-gray-500">From account</span>
                   <select required value={payForm.paymentAccountId} onChange={(e) => setPayForm({ ...payForm, paymentAccountId: e.target.value })}>
                     <option value="">Choose bank / cash account</option>
-                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
+                    {accounts.filter(isMoney).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
                   </select>
                 </label>
                 <label className="block">
@@ -210,12 +218,13 @@ export default function UsPayrollRun() {
 
           <div className="card">
             <h3 className="text-sm font-semibold text-gray-700 mb-2">Tax deposits</h3>
+            {/* D63: state income tax and unemployment are paid to one state at a time. */}
             <table className="text-sm w-full mb-3">
               <thead><tr className="text-xs text-gray-500"><th className="text-left py-1">Tax</th><th className="text-right py-1">Owed</th><th className="text-right py-1">Paid</th><th className="text-right py-1">Outstanding</th></tr></thead>
               <tbody>
                 {run.taxes.filter((t) => t.total > 0).map((t) => (
-                  <tr key={t.type} className="border-t border-gray-100">
-                    <td className="py-1">{US_REMIT_LABEL[t.type]}</td>
+                  <tr key={`${t.type}-${t.state ?? ''}`} className="border-t border-gray-100">
+                    <td className="py-1">{t.type === 'STATE_LEAVE' && t.state ? leaveName(t.state) : t.type === 'LOCAL_TAX' && t.state ? `Local tax — ${localName(t.state)}` : `${US_REMIT_LABEL[t.type]}${t.state ? ` — ${t.state}` : ''}`}</td>
                     <td className="py-1 text-right">{amt(t.total)}</td>
                     <td className="py-1 text-right">{amt(t.remitted)}</td>
                     <td className={`py-1 text-right ${t.outstanding > 0 ? 'font-medium text-amber-700' : 'text-gray-400'}`}>{amt(t.outstanding)}</td>
@@ -232,19 +241,29 @@ export default function UsPayrollRun() {
                   date: remitForm.date,
                   amount: remitForm.type === 'FORM_941' || remitForm.amount.trim() === '' ? undefined : Number(remitForm.amount),
                   reference: remitForm.reference.trim() || null,
-                }).then(() => setRemitForm({ ...remitForm, amount: '', reference: '' })), 'Could not record the payment');
+                  ...(perState && remitForm.state ? (remitForm.type === 'STATE_LEAVE' ? { program: remitForm.state } : remitForm.type === 'LOCAL_TAX' ? { locality: remitForm.state } : { state: remitForm.state }) : {}),
+                }).then(() => setRemitForm({ ...remitForm, amount: '', reference: '', state: '' })), 'Could not record the payment');
               }}>
               <label className="block" style={{ gridColumn: '1 / -1' }}>
                 <span className="text-xs font-medium text-gray-500">Pay</span>
-                <select value={remitForm.type} onChange={(e) => setRemitForm({ ...remitForm, type: e.target.value as UsRemitType })}>
+                <select value={remitForm.type} onChange={(e) => setRemitForm({ ...remitForm, type: e.target.value as UsRemitType, state: '' })}>
                   {(Object.keys(US_REMIT_LABEL) as UsRemitType[]).map((t) => <option key={t} value={t}>{US_REMIT_LABEL[t]}</option>)}
                 </select>
               </label>
+              {perState && remitStates.length > 0 && (
+                <label className="block" style={{ gridColumn: '1 / -1' }}>
+                  <span className="text-xs font-medium text-gray-500">{remitForm.type === 'STATE_LEAVE' ? 'Program' : remitForm.type === 'LOCAL_TAX' ? 'Locality' : 'State'}</span>
+                  <select value={remitForm.state} onChange={(e) => setRemitForm({ ...remitForm, state: e.target.value })} aria-label="State for this payment">
+                    <option value="">{remitStates.length > 1 ? `Every ${remitForm.type === 'STATE_LEAVE' ? 'program' : 'state'} (${remitStates.map((st) => where(remitForm.type, st)).join(', ')})` : where(remitForm.type, remitStates[0])}</option>
+                    {remitStates.length > 1 && remitStates.map((st) => <option key={st} value={st}>{where(remitForm.type, st)}</option>)}
+                  </select>
+                </label>
+              )}
               <label className="block">
                 <span className="text-xs font-medium text-gray-500">From account</span>
                 <select required value={remitForm.paymentAccountId} onChange={(e) => setRemitForm({ ...remitForm, paymentAccountId: e.target.value })}>
                   <option value="">Choose</option>
-                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
+                  {accounts.filter(isMoney).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
                 </select>
               </label>
               <label className="block">
@@ -253,7 +272,7 @@ export default function UsPayrollRun() {
               </label>
               <label className="block">
                 <span className="text-xs font-medium text-gray-500">Amount (blank = all outstanding)</span>
-                <input type="number" min="0" step="0.01" disabled={remitForm.type === 'FORM_941'} value={remitForm.amount} onChange={(e) => setRemitForm({ ...remitForm, amount: e.target.value })} />
+                <input type="number" min="0" step="0.01" disabled={remitForm.type === 'FORM_941' || (perState && remitStates.length > 1 && !remitForm.state)} value={remitForm.amount} onChange={(e) => setRemitForm({ ...remitForm, amount: e.target.value })} />
               </label>
               <label className="block" style={{ gridColumn: '1 / 3' }}>
                 <span className="text-xs font-medium text-gray-500">Reference (e.g. EFTPS confirmation)</span>
@@ -321,20 +340,20 @@ export default function UsPayrollRun() {
           <thead>
             <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase tracking-wide">
               <Th left>Employee</Th><Th>Regular</Th><Th>Extra pay</Th><Th>Gross</Th>
-              <Th>Pre-tax</Th><Th>Federal tax</Th><Th>State tax</Th><Th>Soc. sec.</Th><Th>Medicare</Th><Th strong>Net</Th>
+              <Th>Pre-tax</Th><Th>Federal tax</Th><Th>State tax</Th><Th>Leave / SDI</Th><Th>Local</Th><Th>Soc. sec.</Th><Th>Medicare</Th><Th strong>Net</Th>
               <Th>Employer tax</Th><Th />
             </tr>
           </thead>
           <tbody>
             {run.lines.length === 0 && (
-              <tr><td colSpan={12} className="px-4 py-8 text-center text-gray-400">No employees in this run.</td></tr>
+              <tr><td colSpan={14} className="px-4 py-8 text-center text-gray-400">No employees in this run.</td></tr>
             )}
             {run.lines.map((l) => (
               <tr key={l.id} className="border-b border-gray-100 hover:bg-blue-50/40">
                 <td className="px-3 py-2 whitespace-nowrap">
                   <div className="font-medium text-gray-900">{l.employeeName}</div>
                   <div className="text-gray-400 font-mono">
-                    {l.employeeCode} · {l.workState} · {l.payType === 'HOURLY'
+                    {l.employeeCode} · {l.workState}{l.residentState ? ` (lives in ${l.residentState})` : ''} · {l.payType === 'HOURLY'
                       ? `${amt(l.hours)} h${l.overtimeHours ? ` + ${amt(l.overtimeHours)} OT` : ''} × ${usd(l.hourlyRate)}`
                       : 'salary'}
                   </div>
@@ -345,7 +364,24 @@ export default function UsPayrollRun() {
                 <Td>{amt(l.gross)}</Td>
                 <Td muted={!l.pretax401k && !l.pretaxSection125}>{amt(l.pretax401k + l.pretaxSection125)}</Td>
                 <Td>{amt(l.federalIncomeTax)}</Td>
-                <Td>{l.stateTaxConfigured ? amt(l.stateIncomeTax) : <span className="text-amber-700" title={`No ${l.workState} rule yet`}>{l.workState}?</span>}</Td>
+                <Td>
+                  {l.stateTaxConfigured ? amt(l.stateIncomeTax) : <span className="text-amber-700" title={`No ${l.workState} rule yet`}>{l.workState}?</span>}
+                  {l.stateTaxes && (l.stateTaxes.length > 1 || (l.stateTaxes[0] && l.stateTaxes[0].state !== l.workState)) && (
+                    <div className="text-gray-400 whitespace-nowrap">{l.stateTaxes.map((st) => `${st.state} ${amt(st.tax)}`).join(' · ')}</div>
+                  )}
+                </Td>
+                <Td muted={!l.leaveEmployee}>
+                  {amt(l.leaveEmployee ?? 0)}
+                  {(l.leave ?? []).length > 0 && (
+                    <div className="text-gray-400 whitespace-nowrap">{(l.leave ?? []).map((c) => `${c.name} ${amt(c.employee)}${c.employer ? ` + employer ${amt(c.employer)}` : ''}`).join(' · ')}</div>
+                  )}
+                </Td>
+                <Td muted={!l.localEmployee}>
+                  {amt(l.localEmployee ?? 0)}
+                  {(l.local ?? []).length > 0 && (
+                    <div className="text-gray-400 whitespace-nowrap">{(l.local ?? []).map((c) => `${c.name} ${amt(c.employee)}${c.employer ? ` + employer ${amt(c.employer)}` : ''}`).join(' · ')}</div>
+                  )}
+                </Td>
                 <Td>{amt(ss(l))}</Td>
                 <Td>{amt(med(l))}</Td>
                 <Td strong>{amt(l.netPay)}</Td>
@@ -355,7 +391,7 @@ export default function UsPayrollRun() {
                     <>
                       <button className="btn-link text-xs" onClick={() => startEdit(l)}>Edit</button>
                       <button className="btn-link text-xs ml-2" style={{ color: '#dc2626' }}
-                        onClick={() => window.confirm(`Remove ${l.employeeName} from this run?`) && act(() => api.delete(`/payroll/us/runs/${id}/lines/${l.id}`), 'Could not remove the line')}>
+                        onClick={async () => (await askConfirm(`Remove ${l.employeeName} from this run?`)) && act(() => api.delete(`/payroll/us/runs/${id}/lines/${l.id}`), 'Could not remove the line')}>
                         Remove
                       </button>
                     </>
@@ -374,6 +410,8 @@ export default function UsPayrollRun() {
                 <Td>{amt(run.pretax401kTotal + run.pretaxSection125Total)}</Td>
                 <Td>{amt(run.federalIncomeTaxTotal)}</Td>
                 <Td>{amt(run.stateIncomeTaxTotal)}</Td>
+                <Td>{amt(run.leaveEmployeeTotal ?? 0)}</Td>
+                <Td>{amt(run.localEmployeeTotal ?? 0)}</Td>
                 <Td>{amt(run.socialSecurityEmployeeTotal)}</Td>
                 <Td>{amt(run.medicareEmployeeTotal + run.additionalMedicareTotal)}</Td>
                 <Td strong>{amt(run.netPayTotal)}</Td>
@@ -385,7 +423,7 @@ export default function UsPayrollRun() {
         </table>
       </div>
       <p className="text-xs text-gray-500 mt-2">
-        Extra pay is overtime (time and a half), bonus and other earnings. Employer tax is the company's social security and Medicare shares, FUTA and state unemployment. State tax follows each state's rule in US payroll settings ("XX?" = no rule yet; posting waits for it). Local income tax is not included.
+        Extra pay is overtime (time and a half), bonus and other earnings. Employer tax is the company's social security and Medicare shares, FUTA, state unemployment and its share of state disability / paid leave. Leave / SDI is the employee's share of the state's disability and paid leave programs (built in for 2026). State tax follows each state's rule in US payroll settings ("XX?" = no rule yet; posting waits for it). Local is the employee's local (city / county) taxes, from the localities set on each employee. Someone working in several states shows each state's tax under the total.
       </p>
 
       {run.remittances.length > 0 && (
@@ -395,7 +433,7 @@ export default function UsPayrollRun() {
             <ul className="space-y-1">
               {run.remittances.map((r) => (
                 <li key={r.id} className="flex justify-between">
-                  <span>{fmtDate(r.date)} · {US_REMIT_LABEL[r.type]}{r.reference ? ` · ${r.reference}` : ''}{r.createdByName ? ` · by ${r.createdByName}` : ''}</span>
+                  <span>{fmtDate(r.date)} · {US_REMIT_LABEL[r.type]}{r.state ? ` — ${r.state}` : ''}{r.reference ? ` · ${r.reference}` : ''}{r.createdByName ? ` · by ${r.createdByName}` : ''}</span>
                   <span className="font-medium">{usd(r.amount)}</span>
                 </li>
               ))}

@@ -290,6 +290,33 @@ pub fn estimate_query(query: Map<String, Value>) -> Result<operations::estimates
     Ok(operations::estimates::EstimateQuery { page, limit, q: opt_string(&m, "q"), status: opt_string(&m, "status") })
 }
 
+// ─── Recurring invoices (D61) ───────────────────────────────────────────────
+
+/// A schedule: `{invoiceId?, name?, frequency, every?, startDate, endDate?}`.
+pub fn recurring(
+    body: Map<String, Value>,
+    invoice_required: bool,
+) -> Result<(Option<String>, operations::recurring::ScheduleInput), AppError> {
+    let mut v = Validator::new(body);
+    v.field("invoiceId", !invoice_required, &[Rule::IsUuid])
+        .field("name", true, &[Rule::IsString, Rule::MaxLength(120)])
+        .field("frequency", false, &[Rule::IsEnum(operations::recurring::FREQUENCIES)])
+        .field("every", true, &[Rule::IsInt, Rule::MinNum(1.0, "1"), Rule::MaxNum(99.0, "99")])
+        .field("startDate", false, &[Rule::IsDateFormat])
+        .field("endDate", true, &[Rule::IsDateFormat]);
+    let m = v.finish()?;
+    Ok((
+        opt_string(&m, "invoiceId"),
+        operations::recurring::ScheduleInput {
+            name: opt_string(&m, "name"),
+            frequency: opt_string(&m, "frequency").unwrap_or_default(),
+            every: m.get("every").and_then(Value::as_i64).unwrap_or(1),
+            start_date: opt_string(&m, "startDate").unwrap_or_default(),
+            end_date: opt_string(&m, "endDate"),
+        },
+    ))
+}
+
 // ─── Bills ──────────────────────────────────────────────────────────────────
 
 pub(crate) fn bill_line_rules(item: &Value, prefix: String) -> (Vec<String>, Map<String, Value>) {
@@ -479,6 +506,7 @@ pub fn tax_code(body: Map<String, Value>, optional: bool) -> Result<operations::
         .field("description", true, &[Rule::IsString, Rule::MaxLength(200)])
         .field("salesAccountId", true, &[Rule::IsUuid])
         .field("purchaseAccountId", true, &[Rule::IsUuid])
+        .field("purchaseTaxRecoverable", true, &[Rule::IsBoolean])
         .field("isActive", true, &[Rule::IsBoolean])
         .field("components", true, &[Rule::IsArray]);
     let m = v.finish()?;
@@ -516,6 +544,7 @@ pub fn tax_code(body: Map<String, Value>, optional: bool) -> Result<operations::
         description: nullable(&m, "description"),
         sales_account_id: opt_string(&m, "salesAccountId"),
         purchase_account_id: opt_string(&m, "purchaseAccountId"),
+        purchase_tax_recoverable: m.get("purchaseTaxRecoverable").and_then(Value::as_bool),
         is_active: m.get("isActive").and_then(Value::as_bool),
     })
 }

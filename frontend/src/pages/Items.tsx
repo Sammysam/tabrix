@@ -13,6 +13,7 @@ import { fmtDate, todayIso } from '../lib/region';
 import { lineCodes, useTaxCodes } from '../lib/taxes';
 import { toast } from '../lib/toast';
 import { qty, TYPE_LABEL, type ItemType } from '../lib/items';
+import { isPayroll, isPurchasedAsset, isSpending } from '../lib/accountChoices';
 
 /**
  * D38: products & services. Stock items are counted and valued at average cost: bills bring
@@ -30,9 +31,9 @@ interface Account { id: string; code: string; name: string; type: string; curren
 interface Move { id: string; date: string; quantity: number; value: number; sourceType: string; journalEntryId?: string | null; note?: string | null; number?: string | null }
 
 const TYPE_HINT: Record<ItemType, string> = {
-  INVENTORY: 'Counted and valued. Bills add stock, invoices take it out at average cost.',
+  NON_INVENTORY: 'Things you sell without keeping count — most small businesses start here (e.g. bread you bake, made to order).',
   SERVICE: 'Work you sell or buy, such as delivery, repairs or consulting.',
-  NON_INVENTORY: 'Goods you sell or buy without keeping count, e.g. made to order.',
+  INVENTORY: 'TallyCheck counts how many you have: bills add stock, invoices take it out. You can’t sell more than you have.',
 };
 const MOVE_LABEL: Record<string, string> = {
   BILL: 'Bought (bill)', BILL_VOID: 'Bill voided', INVOICE: 'Sold (invoice)', INVOICE_REVERSAL: 'Sale reversed', ADJUSTMENT: 'Adjustment',
@@ -41,7 +42,7 @@ const MOVE_LABEL: Record<string, string> = {
 export default function Items() {
   const { hasPermission } = useAuth();
   const canEdit = hasPermission('invoices') || hasPermission('bills');
-  const canAdjust = hasPermission('ledger');
+  const canAdjust = hasPermission('ledger:post');
   const [items, setItems] = useState<Item[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [type, setType] = useState<'' | ItemType>('');
@@ -175,7 +176,7 @@ function ItemDialog({ item, accounts, onClose, onSaved }: { item: Item | null; a
   const byType = (t: string) => accounts.filter((a) => a.isActive && !a.currency && a.type === t);
   const code = (c: string) => accounts.find((a) => a.code === c)?.id ?? '';
   const [f, setF] = useState({
-    name: item?.name ?? '', sku: item?.sku ?? '', type: (item?.type ?? 'INVENTORY') as ItemType, description: item?.description ?? '',
+    name: item?.name ?? '', sku: item?.sku ?? '', type: (item?.type ?? 'NON_INVENTORY') as ItemType, description: item?.description ?? '',
     salePrice: item?.salePrice != null ? String(item.salePrice) : '', purchaseCost: item?.purchaseCost != null ? String(item.purchaseCost) : '',
     incomeAccountId: item?.incomeAccountId ?? code('4000'), expenseAccountId: item?.expenseAccountId ?? '',
     inventoryAccountId: item?.inventoryAccountId ?? code('1200'), cogsAccountId: item?.cogsAccountId ?? code('5000'),
@@ -265,9 +266,9 @@ function ItemDialog({ item, accounts, onClose, onSaved }: { item: Item | null; a
           ? <label className="text-xs font-medium text-gray-600">Reorder when at or below
               <input className="mt-1 w-full" type="number" min="0" step="any" value={f.reorderPoint} onChange={(e) => set({ reorderPoint: e.target.value })} placeholder="optional" aria-label="Reorder point" />
             </label>
-          : select('Purchase account (bills)', 'expenseAccountId', [...byType('EXPENSE'), ...byType('ASSET')], 'Choose on each bill')}
-        {stock && select('Inventory account', 'inventoryAccountId', byType('ASSET'), 'Choose…', moved)}
-        {stock && select('Cost of goods sold account', 'cogsAccountId', byType('EXPENSE'), 'Choose…')}
+          : select('Purchase account (bills)', 'expenseAccountId', [...byType('EXPENSE').filter((a) => isSpending(a) || a.id === f.expenseAccountId), ...byType('ASSET').filter((a) => isPurchasedAsset(a) || a.id === f.expenseAccountId)], 'Choose on each bill')}
+        {stock && select('Inventory account', 'inventoryAccountId', byType('ASSET').filter((a) => isPurchasedAsset(a) || a.id === f.inventoryAccountId), 'Choose…', moved)}
+        {stock && select('Cost of goods sold account', 'cogsAccountId', byType('EXPENSE').filter((a) => !isPayroll(a) || a.id === f.cogsAccountId), 'Choose…')}
       </div>
       {stock && !item && <p className="text-xs text-gray-500 mt-3">Stock starts at 0. Post a bill for it, or use <b>Adjust stock</b> to enter what you already have.</p>}
     </Dialog>

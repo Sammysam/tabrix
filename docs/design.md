@@ -660,7 +660,7 @@ recommendations without answering each one individually; revisit any of them on 
   uninstalling; the package asks only for `runFullTrust`. The direct installer keeps
   `%LOCALAPPDATA%\TallyCheckData`; moving between the two goes through Backup & restore.
 
-- **D48 Free code signing via SignPath Foundation** (2026-10-30).
+- **D48 Free code signing via SignPath Foundation** (replaced by D77) (2026-10-30).
   `.github/workflows/release.yml` (tag `v<version>` or run by hand): builds the NSIS installer on
   GitHub, sends it to SignPath (project `tallycheck`, artifact configuration `installer` =
   `.signpath/artifact-configuration.xml`, policy `release-signing`, manual approval), then makes the
@@ -792,6 +792,434 @@ recommendations without answering each one individually; revisit any of them on 
   invoice". Screen: Transactions → Estimates (the invoice sheet in estimate mode: no PO number
   or due date, "Valid until"; printed and saved as PDF titled "Estimate"). Not yet: e-mailing
   an estimate, accepting it online, partial conversion.
+- **D61 Recurring invoices** (2026-11-25, roadmap release 1.2; chosen: each date makes a
+  draft to check, missed dates are made one by one, schedules are made from an invoice).
+  Tables `recurring_invoices` (name, the source invoice, a JSON copy of it as the template:
+  customer / Bill To, lines with discounts and tax codes, currency and rate, payment terms or
+  the days to the due date, notes and print details; frequency WEEKLY / MONTHLY / QUARTERLY /
+  YEARLY every 1–99, start date, optional end date, `nextDate` = date number `dateIndex` counted
+  from the start date so months never drift (31 Jan, 28 Feb, 31 Mar), status ACTIVE / PAUSED /
+  ENDED, `lastError`) and `recurring_invoice_items` (schedule + date → the invoice made; primary
+  key on schedule and date, so a date is never made twice). `operations::recurring::run_due`
+  runs a few seconds after start-up, every hour, and right after a schedule is made, changed or
+  resumed: for every active schedule whose next date has come it makes a **DRAFT** invoice per
+  date (`invoices::create_in`, dated that date, made as the schedule's owner), dates missed
+  while the app was closed included, each with its own date (at most 60 per schedule per run);
+  one transaction per schedule; a schedule that fails (say the customer was deleted) keeps its
+  date, shows the reason and is tried again; the others go on. Nothing is posted. Activity log:
+  "Made N recurring invoices for …" / "Could not make the recurring invoice …" (user "system"),
+  plus "Made an invoice recurring", "Changed / Paused / Resumed / Stopped a recurring invoice".
+  Pausing skips dates (resuming continues from today); changing the schedule recounts the next
+  date from today without remaking made dates; stopping deletes the schedule and keeps its
+  invoices. A foreign-currency template keeps the rate it was copied with (the draft can be
+  corrected before posting). Routes (permission `invoices`, visibility as invoices):
+  `GET|POST /api/recurring-invoices`, `GET /api/recurring-invoices/waiting` (drafts made by
+  schedules still to post), `PATCH|DELETE /api/recurring-invoices/{id}`, `POST …/{id}/pause`,
+  `POST …/{id}/resume`. Screens: "Make recurring" in an invoice's ⋮ menu, a notice on Invoices
+  while made drafts wait, Transactions → Recurring Invoices. Not yet: recurring bills and
+  expenses, posting automatically, e-mailing them.
+- **D62 Automatic backups every N days and Choose folder** (2026-11-25; chosen: build both, and
+  "clear" means an easy off switch with a warning).
+  The automatic backup setting gains `everyDays` (1–30, default 1; settings saved earlier mean
+  daily): while the app runs it checks every hour and makes a full backup when the last
+  successful one is older than that many days (soon after start-up if one is overdue); copies
+  beyond "keep" are still deleted, manual backups never. `GET /api/system/backup` adds
+  `nextBackupDue` (ISO time, "now" when overdue, null when off) and `canChooseFolder`;
+  `PUT /api/system/backup/settings` takes `everyDays`. **Choose folder…**: `POST
+  /api/system/backup/choose-folder {start?}` (Administrator on this PC, like every backup
+  route) asks the desktop shell to open the system's own folder window over TallyCheck
+  (`api_server::folder_pick::FolderPicker`, implemented in `src-tauri/src/folder_pick.rs` with
+  `tauri-plugin-dialog`; the page still has no Tauri IPC) and answers `{folder}` or `null`; a
+  network folder is refused as when typed; without the desktop shell (a browser, the headless
+  server) it answers 400 and the screen offers typing only. Settings → Backup: an On / Off
+  switch, "Back up every __ days", the folder with Choose folder… (also for Back up now), and a
+  warning while automatic backups are off ("Automatic backups are off — your books are not
+  being backed up automatically"); the Admin Centre backup card warns too.
+- **D63 US payroll in several states** (2026-11-26, step 0 of the US state payroll plan).
+  Tables `us_state_registrations` (per state: withholding and unemployment account numbers, the
+  SUTA rate the state assigned and its wage base, optional payable accounts for that state's
+  income tax and unemployment) and `us_state_reciprocity` (work state + home state pairs whose
+  residents pay only the home state; entered by the company, no pairs ship yet); state rules gain
+  `residentCredit` NONE | DIFFERENCE (as the home state, also withhold its tax less the work
+  state's when that is more); employees gain `residentState` (NULL = lives in the work state) and
+  `otherWorkStates` (`[[state, share]]`, shares in hundredths of a percent; the work state has
+  the rest). `payroll::us_states::split` works out each state's part of a paycheck: a share is
+  taxed by the work state — its rule on the whole paycheck × the share — unless the employee
+  lives there or the pair has reciprocity (then the home state taxes it); a DIFFERENCE home state
+  adds its tax less the work state's on shares taxed elsewhere; the certificate's extra
+  withholding is added once, to the main work state; one state at 100% gives the single-state
+  result exactly. Unemployment goes to the main work state: its registration's rate and wage
+  base, year-to-date unemployment wages counted per state; a work state without a registration
+  keeps the company-wide settings (as before). Pay lines keep `residentState`, `workSplit`,
+  `stateRules` (every rule used), `stateTaxes` (state, WORK / RESIDENT, share, wages, tax) and
+  `sutaState` / `sutaRateUsed` / `sutaWageBaseUsed`; lines made earlier are read as one work
+  state. Posting credits state income tax and unemployment per state, to the registration's
+  account when it names one (kept as `stateIncomeTax:CA` / `suta:CA` in the run's accounts);
+  posting needs the rules of every state a line uses (its home state too). A state income tax
+  or unemployment payment is for one state (`us_payroll_remittances.state`); without a state
+  and amount it clears every state, one part each; an amount with several states owed needs the
+  state. W-2: `states` lists boxes 15–17 per state (box fields show the work state). Routes
+  (`payroll`): `GET /payroll/us/states`, `PUT|DELETE /payroll/us/states/{state}`, `POST
+  /payroll/us/reciprocity`, `DELETE /payroll/us/reciprocity/{work}/{resident}`; the employee
+  record, the preview (`stateTaxes`, `unemploymentState`), the run lines and the remit body
+  (`state`) carry the new fields. Screens: US payroll settings → "States you are registered in"
+  (registrations and reciprocity), state rules (home-state difference), employee US tax section
+  (lives in, also works in), pay run (taxes and payments per state). Not yet: built-in state
+  rates and reciprocity pairs (steps 1–3), local taxes, disability / paid leave, state forms.
+- **D64 Built-in 2026 state rules, flat-rate states** (2026-11-26, step 1 of the US state payroll plan).
+  `payroll::us_state_packs` holds built-in 2026 withholding rules copied from each state's own
+  2026 employer publication (named in each rule's `source`, shown on screen): Arizona (A-4:
+  the employee elects 0–3.5% of wages, 2.0% without an A-4; method EMPLOYEE_RATE, built in
+  only), Colorado (DR 1098: 4.40%, $5,500 / $11,000 unless DR 0004 line 2 gives an amount),
+  Georgia (Employer's Guide 2026: 5.19% for pay dates before 11 May 2026, then 4.99%; $15,000 /
+  $30,000; $5,000 per allowance), Idaho (EPB00744 07-23-2026: 5.3% over $16,100 / $32,200, whole
+  dollars; from 23 July 2026 — the January–July table is not built in), Illinois (IL-700-T:
+  4.95%; $2,925 per line 1 and $1,000 per line 2 allowance), Indiana (Departmental Notice #1:
+  2.95%; $1,000 per personal and $1,500 per dependent exemption; county tax not included), Iowa
+  (2026 formula: 3.8%; $13,000 / $26,000 / $19,500 head of household; IA W-4 line 7 dollars as a
+  credit, $40 per allowance on a 2023 or earlier IA W-4), Kentucky (42A003: 3.5% after $3,360),
+  Louisiana (R-1306: 3.09%; $12,875 / $25,750, head of household as married), Michigan (Form 446:
+  4.25%; $5,900 per exemption), North Carolina (NC-30: 4.09%; $12,750 / $19,125 head of
+  household; $2,500 per allowance; whole dollars) and Pennsylvania (REV-415: 3.07%; 401(k)
+  deferrals taxable). Each rule applies from its `from` pay date to the next one for the state.
+  `load_rule(state, pay date)`: no income tax → NONE; the company's own rule when it entered one
+  (it always wins); else the built-in rule in force on the pay date; else none (posting waits).
+  Rules gain `rounding` CENT / DOLLAR, `standardDeductionHeadOfHousehold` and a second
+  allowance type (`secondAllowanceDeduction` / `Credit`); the employee's state certificate gains
+  head of household, second allowances, `stateDeductionOverride` (replaces the standard
+  deduction), `stateAnnualCredit` (dollars a year off the tax) and `stateElectedRate`. Each
+  state's worked examples from its publication are unit tests. `GET /payroll/us/state-taxes`
+  gives each state's `kind` (NO_TAX / BUILT_IN with `source` and `from` / COMPANY with
+  `builtInAvailable` / MISSING). Not built in yet: Ohio and Mississippi (brackets, step 2),
+  Utah and Massachusetts (credits and surtax, step 3), the bracket and special-formula states.
+  Known limits: Pennsylvania taxes some section 125 amounts (other than health, sickness,
+  disability or death plans) that the app takes off state wages; Louisiana's "no deduction" L-4
+  choice and negative adjustments are not offered.
+- **D65 Built-in 2026 state rules, bracket states** (2026-11-27, step 2 of the US state payroll plan).
+  Built-in 2026 bracket rules from each state's own publication (`source` on each rule):
+  Delaware ($3,250 / $6,500; $110 credit per allowance; 2025 table, unchanged), Hawaii (Booklet A:
+  $4,350 lump sum; $1,144 per allowance; married brackets doubled), Kansas (KW-100: $3,605 /
+  $8,240; K-4 personal allowances $9,160, dependents / head of household $2,320), Minnesota
+  ($5,300 per allowance), Mississippi (0% to $10,000, 4% above; $2,300 / $4,600 / $3,400; Form
+  89-350 exemption dollars; whole dollars), Missouri ($16,100 / $32,200 / $24,150; whole
+  dollars), Montana (own head-of-household brackets; whole dollars), Nebraska ($2,440 per
+  allowance), New Mexico (head of household: $12,075 with the married brackets), North Dakota
+  (own head-of-household table; $5,050 per allowance on a pre-2020 W-4; whole dollars), Ohio
+  (from 1 August 2026 only; $650 per exemption), Oklahoma ($1,000 per allowance; whole dollars),
+  Rhode Island ($1,000 per exemption, none above $290,800 of annual wages), Vermont ($3,925 /
+  $11,775; $5,400 per allowance), Virginia ($8,750; $930 / $800 exemptions; yearly tax rounded to
+  the dollar before dividing) and West Virginia (IT-104 two-earner table = single, one-earner =
+  married; $2,000 per exemption; whole dollars; the SB 392 rate cut applied from 1 April 2026,
+  the state gave no start date). The rule engine gains head-of-household brackets, an
+  allowance wage limit and yearly dollar rounding (built-in rules only); the state certificate
+  gains `stateAnnualDeduction` (exemption dollars). Each state's worked examples are unit tests
+  (Montana's married example and Vermont's, Kansas' and New Mexico's per-period table examples
+  differ from the exact annual formula by a cent or a dollar, as the guides note). Not built in:
+  Alabama (federal tax deduction, phased standard deduction), Arkansas (stepped table), Maine,
+  Wisconsin (phased deductions), Connecticut (codes, phase-outs, credit), New Jersey (rate tables
+  A–E), Oregon (federal tax subtraction) — step 3 with Utah, Massachusetts, California, New York
+  and Maryland; South Carolina (a March 2026 law changed the rates; no new withholding formula
+  yet) and the District of Columbia (no 2026 withholding tables) wait for the states to publish.
+- **D66 State formulas** (2026-11-27, step 3 of the US state payroll plan).
+  States whose method is not one rate or one bracket table get their own formula in
+  `payroll::us_state_formulas` (method FORMULA, built in only; the rule names the formula, e.g.
+  `AL-2026`), worked out as each state's own 2026 publication writes it: Alabama (standard
+  deduction phased out by income, the annual federal income tax withheld subtracted, A4 status
+  0 / S / MS / M / H and dependents), Arkansas (revised 3.7% formula, $100 midrange table,
+  annual tax rounded to the dollar, $29 per exemption; low-income tables not offered),
+  California (Method B annualized: low-income exemption, estimated-deduction allowances,
+  standard deduction, annual rate tables, $168.30 credit per regular allowance), Connecticut
+  (TPG-211 Tables A–E by CT-W4 code; no code on file = 6.99%), Maine (revised August 2026:
+  phased standard deduction, 2% surcharge, whole dollars), Maryland ($3,400 deduction, $3,200
+  per exemption, state rates from 4.75% plus the county rate of the chosen county — chart
+  rates as the guide directs, Anne Arundel and Frederick progressive; no county = 3.30%,
+  nonresident 2.25%), New Jersey (rate tables A–E per pay period, as printed; NJ-W4 rate letter
+  or A / B by filing status), New York State (Method II per-period tables as printed and Method
+  III; New York City and Yonkers not included) and Wisconsin (W-166 alternate method, deduction
+  phased out by wages). The state formulas see the paycheck's federal income tax and employee
+  social security / Medicare (`PayContext`). The state certificate gains `stateCode` (the
+  form's status code, rate letter or Maryland county). Each state's published examples are
+  unit tests; where a state's examples come from rounded per-period tables (California C and D,
+  New York's two examples printed one cent off half-up, New Jersey's examples from an older
+  table, Connecticut's wage-bracket tables worked on row midpoints) the tests say so. Held:
+  Oregon (its 2026 formula and worked example add $263 a year that its own tables do not —
+  to be confirmed with the Oregon Department of Revenue), Utah and Massachusetts (their 2026
+  publications could not be read; figures only from secondary sources), South Carolina and DC
+  (no 2026 withholding method published). Known limits: New Jersey and Pennsylvania tax some
+  section 125 amounts the app takes off state wages; Maryland's 401(k) treatment follows the
+  federal one as the guide says in general terms.
+- **D67 State disability and paid leave** (2026-11-27, step 4 of the US state payroll plan).
+  `payroll::us_leave` builds in the 2026 state disability and paid family / medical leave
+  programs from each program's own publications (`GET /payroll/us/leave-programs` lists them
+  with their sources): California SDI 1.3% (no limit; 401(k) counts, section 125 does not),
+  Colorado FAMLI 0.44% + 0.44% (no employer share at 9 or fewer employees), Connecticut Paid
+  Leave 0.5%, DC Paid Family Leave 0.75% employer only, Delaware Paid Leave 0.4% + 0.4% (10–24
+  employees parental 0.16% + 0.16%; under 10 none), Hawaii TDI 0.5% of weekly wages up to
+  $1,500.21 (never more than half the insurer's premium when the company enters it), Maine PFML
+  0.5% + 0.5% (under 15 employees employee only), Minnesota Paid Leave 0.44% + 0.44% (small
+  employer designation 0.22% employer) to $185,000, New Jersey TDI 0.19% and FLI 0.23% to
+  $171,100 plus employer TDI at the company's assigned rate (0.5% if none) to $44,800, New York
+  Paid Family Leave 0.432% up to $411.91 a year and disability 0.5% up to $0.60 a week, WA Cares
+  0.58% (no limit; employee exemptions) and Washington Paid Leave 1.13% (employee 71.43%, the
+  premium and the employee share each rounded, employer = the difference; under 50 employees no
+  employer share) to $184,500. A program applies to the state the employee mainly works in; wages
+  are gross less the 401(k) / section 125 amounts the program leaves out; yearly limits count the
+  employee's other posted runs this year; amounts half-up to the cent per paycheck. State
+  registrations gain `employees` (for the small-employer rules; not given = a large employer),
+  `leaveOptions` per program (`off` — a private plan, an employer paying the employee share, or
+  New York disability not collected; `employerRate` for New Jersey TDI and Hawaii's premium;
+  `small` for Minnesota) and `leaveAccountId`; employees gain `leaveExempt` (e.g. WA_CARES). Pay
+  lines keep each program's parameters (`leavePlan`), the year-to-date figures counted and the
+  contributions (`leave`, `leaveEmployee`, `leaveEmployer`); the employee's share comes off net
+  pay and the employer's is an employer tax. Posting credits each program to the state's
+  registration account or 2380 State Disability and Paid Leave Payable (added only when a run
+  first has contributions), kept as `stateLeave:CA_SDI`; payments use type `STATE_LEAVE` with a
+  `program` (one program, or every program when neither program nor amount is given). The
+  remittances table is rebuilt to allow the new type. Not built in: Oregon, Massachusetts and
+  Rhode Island (their 2026 pages could not be read directly), Maryland (contributions start in
+  2027); an employer paying the employee's share is not worked out (switch the program off).
+- **D68 Unemployment defaults and employer charges** (2026-11-27, step 5 of the US state payroll plan).
+  `payroll::us_unemployment` holds every state's and DC's 2026 unemployment wage base,
+  new-employer rate (none where the state sets it by industry) and the employer charges billed on
+  the same wages besides the rate (California ETT 0.1%, Delaware operations / training 0.2% +
+  0.11%, DC administrative 0.2%, Hawaii E&T 0.01%, Massachusetts EMAC and Workforce Training Fund,
+  Minnesota workforce fee 0.1%, Montana administrative fund 0.18%, Nevada CEP 0.05%, South Dakota
+  investment / administrative fees), each with its source; `verified` is false for the states
+  whose page could only be read through a search excerpt (Michigan, Rhode Island, South Carolina,
+  Texas, Utah, Virginia). `GET /payroll/us/unemployment-defaults` serves them; registering a
+  state fills them in on the screen and the company replaces them with its own notice — nothing
+  changes a saved registration by itself. Registrations gain `sutaSurcharges` ([{name, rate}],
+  at most 10, each 0–20%), added to the unemployment rate on the same capped wages; pay lines keep
+  the total (`sutaSurchargeRate`). Employee unemployment contributions are programs of kind UI in
+  `payroll::us_leave`: Alaska 0.5% to $54,200, New Jersey 0.425% (UI 0.3825% + workforce
+  0.0425%) to $44,800, Pennsylvania 0.07% of all wages; they come off net pay like the leave
+  programs but are owed with (and paid as) that state's unemployment tax. Not covered: the
+  quarterly New Hampshire rate changes and West Virginia's July 2026 fee (on the company's notice),
+  Massachusetts' COVID recovery assessment (on the notice), industry-specific new-employer rates.
+- **D69 Local taxes** (2026-11-27, step 6 of the US state payroll plan).
+  `payroll::us_local`: each company keeps its localities (`us_localities`: code, name, state and
+  the locality as JSON) and each employee lists those withheld for (`employee_us_tax.localTaxes`:
+  code, lives there or not, local allowances / second allowances, extra per paycheck, exempt; at
+  most 6). Methods: PERCENT (resident / nonresident rate, employer rate, yearly exemption per
+  allowance taken off per paycheck half-up), MONTHLY_FLAT (employee / employer amount on the first
+  pay date of a month when the month's wages reach a threshold — Colorado occupational privilege
+  taxes), WEEKLY_FLAT (weekly fee × 52 ÷ pay periods — West Virginia city service fees),
+  PERIOD_FLAT (yearly amount ÷ pay periods rounded down, with a yearly cap — Pennsylvania LST) and
+  built-in FORMULA (New York City NYS-50-T-NYC Method II; Yonkers resident 16.75% of the New York
+  State withholding and nonresident 0.50% less the Method VII exclusion; Philadelphia 3.74% /
+  3.43% to 30 June 2026 then 3.735% / 3.425%; Portland Metro SHS and Multnomah PFA with the Oregon
+  federal-tax deduction). Localities sharing a group withhold only the largest employee amount
+  (Pennsylvania EIT: the higher of the home PSD's resident and the work PSD's nonresident rate).
+  Built in to add with one click (`GET /payroll/us/localities` → `catalog`): the formulas above,
+  Indiana's 92 county rates (Departmental Notice #1, R47, from 1 October 2026; Boone 1.70% before),
+  22 Michigan city taxes (Detroit Form 5469; Saginaw and Springfield to be checked; Lansing and
+  Muskegon Heights not found), the 10 largest Ohio cities, Louisville Metro, Lexington-Fayette and
+  Fayette County schools, nine Alabama occupational taxes, six West Virginia city fees, Greenwood
+  Village and Glendale (CO); Denver, Kansas City, St. Louis and the Oregon transit taxes are
+  marked to be checked (their pages could only be read through search excerpts). Anything else —
+  other Ohio cities and school districts, Pennsylvania EIT by PSD, Kentucky — the company enters
+  (`PUT|DELETE /payroll/us/localities/{code}`, permission `payroll`; a locality in use can't be
+  removed). Pay lines keep `localPlan`, `localYtd`, `local`, `localEmployee`, `localEmployer`;
+  the employee's amount comes off net pay, the employer's is an employer tax; posting credits each
+  locality to its own account or 2390 Local Income Tax Withheld (added when a run first has local
+  tax), kept as `localTax:NYC`; payments are type `LOCAL_TAX` with a `locality`. Not worked out:
+  Ohio's 20-day rule and resident credits, Michigan's resident / work-city split, Yonkers'
+  allocation by days worked, nonresident apportioning (the company sets the localities to match).
+- **D70 State forms** (2026-11-27, step 7 of the US state payroll plan).
+  `payroll::us_reports` gains per-state form figures from POSTED / PAID runs by pay date (nothing
+  is filed): `GET /payroll/us/reports/state?state&year&quarter` (permission `payroll`) — the
+  withholding return (the state's income tax withheld and the wages it was withheld on, by month
+  of the pay date, employees, deposits recorded for that state), the unemployment wage report
+  (each employee whose unemployment went to the state: gross wages, wages over the state's limit,
+  taxable wages, the employer's contributions including the registration's extra charges,
+  employee unemployment contributions, the rates used, employees paid for the pay period
+  including the 12th of each month, deposits), and that state's disability / paid leave programs
+  and local taxes (wages, employee, employer, deposits); the registration's withholding and
+  unemployment account numbers head it. `GET /payroll/us/reports/state-annual?state&year` — each
+  quarter, the year's totals and the W-2s with a row for the state (count, state wages and tax),
+  with `balanced` when the W-2 state tax equals the tax withheld. The W-2 figures gain `box14`
+  (the employee's disability / paid leave contributions by program, e.g. California SDI) and
+  `locals` (boxes 18–20 per locality). Screen: US payroll tax forms → State forms. State-specific
+  form layouts and electronic filing formats are not built (the figures are what each form asks).
+- **D71 Utah and Massachusetts withholding** (2026-11-27).
+  Built-in from the states' own publications: Utah, Publication 14 (Rev. 4/26), for pay dates
+  from 1 June 2026 (the schedules apply to pay periods beginning on or after that date) — 4.45% of
+  wages less the base allowance, which is reduced by 1.3% of wages over the threshold; each line
+  rounded to the dollar; married filing jointly on the married schedule, head of household and
+  married filing separately on the single one; earlier 2026 pay dates use a company rule.
+  Massachusetts, Circular M (Rev. 12/25), percentage method from 1 January 2026 — wages less this
+  paycheck's social security / Medicare / retirement-system deductions while the year's total
+  stays within $2,000, less the M-4 exemption factor, 5% and 9% above $1,107,750 (the 4% surtax),
+  less the head of household and blindness values, nothing below the wage floor when an exemption
+  is claimed; Circular M does not mention 401(k), so 401(k) deferrals are left out as for federal
+  wages. State formulas now also see the employee's year-to-date social security and Medicare
+  (`PayContext.fica_ytd`, 6.2% / 1.45% of the year-to-date wages). Oregon stays a company rule:
+  its 2026 formula (150-206-436, Rev. 12-31-25) adds $263 a year under $50,000 that its own
+  tables do not.
+- **D72 First-time-user fixes** (2026-11-27).
+  Fixes from a first-time-user test of a fresh install. When payroll becomes US, the untouched
+  Sri Lankan payroll accounts the baseline seeds (2210–2250, 6110, 6120: seeded name, never
+  posted to) are switched off, so they leave the reports and account lists; they come back when
+  payroll returns to Sri Lanka (`payroll::us_setup::tidy_country_accounts`, also run at start-up
+  for a company already on US payroll). A new company's first invoice is INV-0001 (migration
+  `20261127000006` resets the reference's seeded INV-9000 counter only while no invoice exists).
+  The default backup folder is `Documents\TallyCheck Backups` (earlier installs keep the folder
+  they saved). Creating the first administrator counts as that person's first sign-in on the
+  Users screen. Screens: a posted invoice's menu has "Receive payment" and a posted bill "Pay
+  bill", which open the payment form for that document with the amount still owed; the payment
+  form uses plain words, starts on today's date, fills in the amount when a document is chosen
+  and lists only bank and cash accounts; the payments list says what each payment was for and
+  shows types and methods in words; bill dates are labelled and the bills list shows the due date;
+  invoice and bill due dates follow the company's date style; posting, voiding and recording
+  payments confirm with a message; customers and vendors can be edited from their lists; the
+  Balance Sheet shows one Total Assets and "Total liabilities and equity"; the company setup's
+  tax-number step asks a US company for its EIN; the dashboard tells an administrator when
+  automatic backups are off and shows a getting-started list until anything is recorded; the
+  first-run and sign-in labels are linked to their fields.
+- **D73 Easier first setup** (2026-11-27).
+  The company setup wizard gains two pages before the review: "Keep your books safe" (backup
+  folder with Choose folder… in the desktop app, a backup password the first time, and daily
+  automatic backups on — through the existing backup routes, so it needs the administrator on the
+  main PC; elsewhere the page says where to do it later) and "Do you already have a business
+  running?" (a new business, or an existing one — Finish then opens Move books in → Quick start).
+  The administrator's dashboard shows a Getting started checklist that ticks itself off from the
+  company's data: company details, opening balances (a conversion, or the new-business answer),
+  first customer, first posted invoice, automatic backups on, a second active user; each open
+  step has a Start button; it can be hidden and disappears when all are done. Steps the user
+  cannot check (a missing right, not on the main PC) are left out.
+- **D74 Baseline without company details** (2026-11-26).
+  The baseline migration (`20261014000001`) no longer seeds the reference company's own signatory
+  and payroll details (names, EPF / ETF number, addresses, phone); those settings start blank, as
+  every fresh install already ended up after `20261020000004`. The contract test uses a made-up
+  phone number. This is the one edit to an applied migration: `Db::open` replaces the recorded
+  checksum of the baseline only when it is exactly the old file's SHA-384, so installations that
+  applied the old file keep opening (saved settings are untouched); any other mismatch is still
+  refused. Older commits in the history still contain the old file.
+- **D75 Second first-time-user fixes** (2026-11-26).
+  Fixes from the second first-time-user test. Taxes: a new tax code no longer guesses a payroll or
+  income-tax account (e.g. 2300 Federal Income Tax Withheld) as its sales / purchase account; the
+  accounts it offers to add are 2400 Tax Payable (Sales Tax Payable for a US company) and 1400 Tax
+  Receivable, withholding 1450 / 2450 — outside 2300–2390, which US payroll uses — with US examples
+  for a US company. Backups: `PUT /system/backup/settings` that switches automatic backups on makes
+  the first copy at once when one is due and answers `firstBackup` (or `firstBackupError`); the
+  wizard says where it went, and the checklist ticks backups only once a copy exists. Products: a
+  new product is "Goods, not counted" unless stock counting is chosen; a post refused for short
+  stock opens the app's own window with "Stop counting <product> and post" (invoice and bill
+  actions no longer use browser pop-ups). Opening balances: an open invoice or bill brought in
+  without a due date is due 30 days after its date, so it is not overdue the day it comes in; the
+  checklist does not count the customers and invoices a conversion brought in; Quick start shows
+  its check in its own words (owns / owes / worth, customers owe you, you owe suppliers), country
+  examples, dates in the company style and a "Go to my dashboard" button. The wizard's review page
+  wraps long values and keeps its Change buttons visible.
+- **D76 Third first-time-user fixes** (2026-11-26).
+  Fixes from the third first-time-user test. Backups are named `TallyCheck-backup-<stamp>.qbak`
+  (copies named `cenango-accounting-…` by earlier versions are still recognised and pruned, oldest
+  first by their timestamp). The setup wizard shows where the first backup was saved on the page
+  itself (pop-up messages are not shown on that screen; a payroll-country problem is shown there
+  too) and says that automatic copies go into a "scheduled" folder. Account pickers offer the
+  usual accounts first (`lib/accountChoices.ts`): bill lines expenses other than payroll, with
+  "Show all accounts" and "+ New expense account…" (added as an expense at the first free code
+  from 6200); a bill's payable account liabilities other than payroll; a product's purchase
+  account expenses and assets other than money and receivables; tax codes no payroll, money or
+  receivable accounts. The account already chosen is always kept. A new bill starts on today's
+  date and its line boxes are labelled; the customer and vendor forms have a heading and visible
+  labels; the review page wraps at word boundaries; the stock window's button reads "Stop counting
+  it and post".
+- **D77 No SignPath** (requested 2026-11-27: SignPath cannot be used). The release workflow
+  no longer sends the installer to SignPath: it builds the NSIS installer, makes the update
+  signature (D45) and `latest.json`, and creates the draft GitHub release. `.signpath/`,
+  `CODE_SIGNING_POLICY.md` and `docs/signpath.md` are removed. The direct installer is unsigned
+  (SmartScreen warns); the Microsoft Store package is signed by the Store (D47).
+- **D78 Store updates and "What's new"** (requested 2026-11-27). The Microsoft Store build asks
+  the Store whether an update is waiting (`src-tauri/src/store_updates.rs`, `StoreContext`), behind
+  the same `/api/system/update` routes as D45 (Administrator on the main PC): the status bar shows
+  **Update to x.y.z** and Help → Check for updates offers it; installing lets the Store download it
+  (its own window may ask to confirm), closes the server and database, has the Store install it and
+  opens the new version. Only the Store is contacted, and offline the check stays silent. The Mac App
+  Store build has no such call and says that the App Store updates it. The status bar shows the
+  version (`v1.1.1`), which opens **What's new**; the first start after an update on that PC shows
+  it once (`frontend/src/lib/whatsNew.ts`, written in the app so it works offline; add each
+  release's points there).
+- **D79 US sales tax on purchases is part of the cost** (requested 2026-11-27 after a US CPA's
+  review). A standard tax code says whether tax paid on purchases can be claimed back
+  (`tax_codes."purchaseTaxRecoverable"`, default yes: VAT / GST). When it can't (US sales tax), a
+  bill line's, expense's or debit note's tax posts with that document's own account (and a stock
+  item's cost), no purchase tax account is needed, and the tax return lists it as "tax paid in
+  costs" (`taxInCosts`) without subtracting it from the tax owed. Each stored split keeps its
+  treatment (`document_taxes."recoverable"`), so changing a code never rewrites saved documents.
+  New codes default to not recoverable for a US company; migration `20261127000007` switches a US
+  company's existing standard codes (documents already saved keep how they were posted).
+- **D80 Seeing the ledger and posting to it are separate rights** (same review: the built-in
+  Viewer role could post and reverse journal entries). New permission `ledger:post`: posting and
+  reversing manual journal entries, bank reconciliation (start, tick, complete, undo, discard),
+  stock adjustments, revaluations, bank-line transfers and the opening-balances import. `ledger`
+  alone reads the ledger, transaction details and account activity. Migration `20261127000008`
+  gives `ledger:post` to every role that had `ledger`, except Viewer. The screens hide those
+  actions without it.
+- **D81 Other fixes from the US CPA review** (2026-11-27). Credit / debit notes start with a tax
+  code only when every line of the document has that code. Quick start numbers new accounts by
+  kind with a subtype (bank 10xx, stock 12xx, deposits 14xx, other assets 15xx `fixed_asset`,
+  cards / overdrafts 21xx, loans 27xx `long_term_liability`; conversions accept `subtype`), and
+  the account form offers subtypes as a list. The cash flow report treats balances brought in
+  (source CONVERSION) as opening cash (`broughtIn`), never as movements, and its default cash
+  accounts leave out 10xx accounts whose subtype says otherwise and add any `bank` account. The
+  trial balance shows each account's net balance as of a date and can hide empty accounts; the
+  balance sheet puts the profit to date inside total equity and hides empty accounts unless asked.
+  A new bill is due 30 days after its date unless changed. A US company's employee form leaves out
+  EPF / NIC and calls contract labour "Contractor (not on payroll)". "Paid from" on expenses and
+  pay runs and the reconciliation account list offer bank and cash accounts only. Smaller: the
+  sign-in tagline, "Invoiced" on converted estimates, statement dates in the company style, and
+  unknown addresses such as /invoices/new open their list. Not built (features, not fixes):
+  payroll year-to-date figures from before TallyCheck, 1099s, cash-basis reports, sales tax by
+  jurisdiction, check / vendor invoice numbers, SSN and address on employees.
+- **D82 Follow-ups from the CPA re-test** (requested 2026-11-27). The expense form says whether
+  the tax stays in the cost (D79) or is claimed back. Every browser confirm() / alert() is replaced
+  by the app's own window (`lib/confirm.ts` `askConfirm`, shown by `ConfirmHost`; UI test scripts
+  answer it with `window.__tcAutoConfirm = true`) and corner messages. List screens open only for
+  the right they need (else the dashboard); transaction details link to a document's screen only
+  for that right; the chart of accounts is read-only without `accounts`; Import from File is listed
+  only for roles that can import. Account pickers leave out what does not belong: sales tax never
+  goes to Accounts Payable, a card, a loan or staff deductions; a bill is never owed on a loan; an AP
+  debit note credits expenses or purchased assets only; the cash flow lists bank and cash accounts
+  (others on request). Profit & Loss hides accounts with nothing on them unless asked, and the trial
+  balance's "no balance" option lists unused accounts too. A US company's untouched 1300 Staff Loans
+  & Advances and 2260 Staff Deductions Payable are switched off like the other Sri Lankan payroll
+  accounts (D72). The tax-account link names only what it adds; the chart shows account kinds in
+  words; the dashboard's year start and the expense form follow the company date style; the expense
+  form starts on today and labels its fields.
+- **D83 US payroll paid before TallyCheck** (requested 2026-11-27, item M5 of the US CPA review).
+  Table `us_payroll_prior` (`payroll::us_prior`): one row per employee and pay date (or a month's
+  or quarter's total) with the previous provider's figures — gross, 401(k), section 125, federal
+  income tax wages and tax, social security and Medicare wages and both shares, Additional
+  Medicare wages and tax, FUTA wages and tax, state unemployment state, wages and tax, state
+  income tax wages and tax. Figures left out are worked out: taxable wages from the gross, social
+  security, FUTA and state unemployment wages capped by what the year's earlier rows already used
+  (2026 bases), the employer's FICA equal to the employee's, the states from the employee. Nothing
+  is posted to the ledger (the opening balances hold that money). The rows count towards every
+  later pay run's year-to-date wages (`us_runs::year_to_date`), so the social security, FUTA, state
+  unemployment and Additional Medicare limits are right, and they are paid lines of Forms 941,
+  940, W-2 and the state forms (not pay runs), their taxes counted as deposited by the previous
+  provider. A row must be dated before the employee's first posted TallyCheck pay run that year
+  and not in the future. Routes (`payroll`): `GET|POST /payroll/us/prior`, `PUT|DELETE
+  /payroll/us/prior/{id}`. Screen: US payroll → Payroll before TallyCheck. The activity log now
+  names US pay run actions ("Posted a US pay run to the ledger", "Recorded a US payroll tax
+  payment", …) and these rows. Not covered: prior state disability / paid leave and local tax
+  contributions (their yearly caps count TallyCheck runs only), the FUTA credit reduction on prior
+  wages, and Form 941 line 1 for prior pay periods.
+- **D84 Sign in with email** (requested 2026-11-27 because people forget their usernames; email
+  or username chosen). Users gain an optional, unique `email` (`users."email"`, unique whatever its
+  letter case). `POST /auth/login` takes an email or a username in `username`: an email finds the
+  user by email, anything else by username and then by email (`users::find_for_sign_in`); the
+  sign-in throttle counts against the account's username, so the two names share one count. The
+  first administrator (`POST /auth/first-run`) and new users (`POST /users`) may give only an email:
+  the username is then made from it ("anna.perera@example.com" → "anna.perera", then
+  "anna.perera2", …). `PATCH /users/:id` changes the email (an empty string removes it); a taken
+  email is a 409. User JSON, `GET /auth/me` and the recovery lookups (D56) include `email`; the
+  recovery-key and Windows password resets (D49) accept the email too. Screens: the sign-in box is
+  "Email" (a username still works), the first-run screen asks for the email, the Users page shows
+  each user's email (or "No email yet") with Add / Change email, and New user asks for the email
+  with an optional username. Existing users keep signing in with their usernames until an email is
+  added.
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check

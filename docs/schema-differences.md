@@ -111,6 +111,31 @@ D60 adds `estimates` (quotes: number, customer / Bill To, date, valid-until date
 SENT / ACCEPTED / DECLINED / CONVERTED, totals, tax, currency, the invoice it became) and
 `estimate_lines` (as `invoice_lines`, with the line's tax). Estimates never reach the ledger.
 
+D61 adds `recurring_invoices` (a schedule with a JSON copy of an invoice, frequency, start / end
+and next date, status) and `recurring_invoice_items` (one row per schedule and date, the
+invoice made for it).
+
+D63 adds `us_state_registrations` (the company's details per US state: account numbers, SUTA rate
+and wage base, optional payable accounts) and `us_state_reciprocity` (work state / home state
+pairs), and columns for an employee's home state and other work states, each pay line's state
+split and unemployment state, the home-state rule option and the state of a tax payment.
+
+D64 adds to `us_state_tax_rules` the rounding, a head-of-household standard deduction and a second
+allowance type, and to `employee_us_tax` head of household, second allowances, a deduction
+override, an annual credit and an elected rate for the state certificate. The built-in 2026 state
+rules live in code (`payroll::us_state_packs`), not in the database.
+
+D65 adds `employee_us_tax.stateAnnualDeduction` (exemption dollars on the state certificate).
+D66 adds `employee_us_tax.stateCode` (the state form's status code, rate letter or Maryland county).
+D67 adds leave-program columns: `us_state_registrations.employees` / `leaveOptions` / `leaveAccountId`,
+`employee_us_tax.leaveExempt`, `us_payroll_lines.leavePlan` / `leaveYtd` / `leave` / `leaveEmployee` /
+`leaveEmployer`, `us_payroll_runs.leaveEmployeeTotal` / `leaveEmployerTotal`, and rebuilds
+`us_payroll_remittances` so its type may be `STATE_LEAVE`.
+D68 adds `us_state_registrations.sutaSurcharges` and `us_payroll_lines.sutaSurchargeRate`.
+D69 adds `us_localities`, `employee_us_tax.localTaxes`, `us_payroll_lines.localPlan` / `localYtd` /
+`local` / `localEmployee` / `localEmployer`, `us_payroll_runs.localEmployeeTotal` / `localEmployerTotal`,
+and rebuilds `us_payroll_remittances` so its type may be `LOCAL_TAX`.
+
 ## Seeds
 
 Same as the reference migrations: roles Admin / Accountant / Viewer (Admin holds all 17 keys,

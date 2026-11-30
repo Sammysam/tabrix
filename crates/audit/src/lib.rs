@@ -173,11 +173,13 @@ pub struct LastSignIn {
     pub at: String,
 }
 
-/// D36: each user's most recent successful sign-in, from the log.
+/// D36: each user's most recent successful sign-in, from the log. D72: creating the first
+/// administrator signs that person in too, so it counts.
 pub async fn last_sign_ins(db: &Db) -> AppResult<Vec<LastSignIn>> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         r#"SELECT "userId", MAX("createdAt") FROM "audit_logs"
-           WHERE "userId" IS NOT NULL AND "action" = 'Logged in' GROUP BY "userId""#,
+           WHERE "userId" IS NOT NULL AND "action" IN ('Logged in', 'Created the first administrator')
+           GROUP BY "userId""#,
     )
     .fetch_all(db.read())
     .await?;
@@ -268,6 +270,17 @@ pub fn summarize(method: &str, path: &str) -> String {
         return if last == "reverse" { "Reversed a book conversion" } else { "Moved books in from another system" }
             .into();
     }
+    // D61: recurring invoices.
+    if resource == "recurring-invoices" {
+        return match (method, last) {
+            (_, "pause") => "Paused a recurring invoice",
+            (_, "resume") => "Resumed a recurring invoice",
+            ("POST", _) => "Made an invoice recurring",
+            ("DELETE", _) => "Stopped a recurring invoice",
+            _ => "Changed a recurring invoice",
+        }
+        .into();
+    }
     // D60: estimates.
     if resource == "estimates" {
         return match (method, last) {
@@ -278,6 +291,14 @@ pub fn summarize(method: &str, path: &str) -> String {
             _ => "Updated an estimate",
         }
         .into();
+    }
+    // US pay runs say what was done (the Sri Lankan runs keep the reference's own wording).
+    if resource == "payroll" && at(1) == Some("us") && at(2) == Some("runs") {
+        match last {
+            "post" => return "Posted a US pay run to the ledger".into(),
+            "void" => return "Voided a US pay run".into(),
+            _ => {}
+        }
     }
     match last {
         "post" => return format!("Posted {} {noun}", article(noun)),
@@ -362,6 +383,39 @@ pub fn summarize(method: &str, path: &str) -> String {
         return "Changed the books lock date".into();
     }
 
+    // D63: US payroll states and reciprocity.
+    if resource == "payroll" && at(1) == Some("us") {
+        match (at(2), method) {
+            (Some("states"), "DELETE") => return "Removed a US state registration".into(),
+            (Some("states"), _) => return "Saved a US state registration".into(),
+            (Some("reciprocity"), "DELETE") => return "Removed a state reciprocity agreement".into(),
+            (Some("reciprocity"), _) => return "Added a state reciprocity agreement".into(),
+            // D83: payroll paid before TallyCheck.
+            (Some("prior"), "DELETE") => return "Removed payroll from before TallyCheck".into(),
+            (Some("prior"), "PUT") => return "Changed payroll from before TallyCheck".into(),
+            (Some("prior"), _) => return "Entered payroll from before TallyCheck".into(),
+            // US pay runs: what was done, instead of the generic "Created a payroll".
+            (Some("runs"), _) => {
+                return match (last, method) {
+                    ("post", _) => "Posted a US pay run to the ledger",
+                    ("pay", _) => "Paid a US pay run",
+                    ("remit", _) => "Recorded a US payroll tax payment",
+                    ("void", _) => "Voided a US pay run",
+                    (_, _) if at(4) == Some("lines") => match method {
+                        "POST" => "Added an employee to a US pay run",
+                        "DELETE" => "Removed an employee from a US pay run",
+                        _ => "Edited an employee's US pay run line",
+                    },
+                    (_, "POST") => "Created a US pay run",
+                    (_, "DELETE") => "Deleted a draft US pay run",
+                    _ => "Updated a US pay run",
+                }
+                .into();
+            }
+            (Some("settings"), _) => return "Changed the US payroll settings".into(),
+            _ => {}
+        }
+    }
     if resource == "payroll" && at(1) == Some("runs") {
         match last {
             "post" => return "Posted a payroll run to the ledger".into(),

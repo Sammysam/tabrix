@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { mkdirSync, writeFileSync, mkdtempSync, readdirSync, statSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, mkdtempSync, readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -183,7 +183,8 @@ try {
   });
 
   await check('first-run screen checks the passwords match, then creates the admin', async () => {
-    await type('input[type=text]', 'admin');
+    // D84: the first administrator signs up with an email; the username "admin" is made from it.
+    await type('input[type=email]', 'admin@example.com');
     const pw = (i, v) => evaluate(`(() => { const el = document.querySelectorAll('input[type=password]')[${i}];
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(v)});
       el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
@@ -197,6 +198,16 @@ try {
     await waitFor(`document.body.innerText.includes('Save your recovery key') && /TCRK(-[0-9A-Z]{4}){5}/.test(document.body.innerText)`, 'recovery key');
     await shot('00a-recovery-key');
     recoveryKey = await evaluate(`document.body.innerText.match(/TCRK(-[0-9A-Z]{4}){5}/)[0]`);
+    // "Save as file" really writes the key to disk (it was thrown away before the save started).
+    const keyDir = join(SHOTS, 'downloads');
+    mkdirSync(keyDir, { recursive: true });
+    await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: keyDir });
+    await clickText('Save as file');
+    await waitFor(`document.body.innerText.includes('Saved in your Downloads folder')`, 'saved message');
+    const keyFile = join(keyDir, 'TallyCheck recovery key - admin@example.com.txt');
+    for (let i = 0; i < 50 && !existsSync(keyFile); i++) await sleep(100);
+    if (!existsSync(keyFile)) throw new Error('recovery key file not saved');
+    if (!readFileSync(keyFile, 'utf8').includes(recoveryKey)) throw new Error('recovery key file has no key');
     await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.innerText.trim() === 'Continue'); return b.disabled; })()`)
       .then((disabled) => { if (!disabled) throw new Error('Continue must wait for the tick box'); });
     await evaluate(`document.querySelector('input[type=checkbox]').click()`);
@@ -244,11 +255,22 @@ try {
       await page(t);
       await clickText('Skip');
     }
+    // D73: the backup page (skipped here: it would write to a real folder) and the opening question.
+    await page('Keep your books safe');
+    await waitFor(`!!document.querySelector('input[aria-label="Backup folder"]')`, 'backup page fields');
+    await clickText('Skip');
+    await page('already have a business');
+    await clickText('Next');
+    await waitFor(`document.body.innerText.includes('Choose one of the two')`, 'opening needs an answer');
+    await clickText('It’s a new business', 'span');
+    await clickText('Next');
     await page('check your details');
-    await waitFor(`document.body.innerText.includes('accounts@acme.test') && document.body.innerText.includes('Sri Lanka')`, 'review lists the answers');
+    await waitFor(`document.body.innerText.includes('accounts@acme.test') && document.body.innerText.includes('Sri Lanka') && document.body.innerText.includes('New business — nothing to bring in')`, 'review lists the answers');
     await shot('00d-company-review');
     await clickText('Finish');
     await waitFor(`location.pathname === '/' && !!localStorage.getItem('accessToken')`, 'dashboard after setup');
+    // D73: the administrator's checklist, with the company and opening balances already ticked.
+    await waitFor(`document.body.innerText.includes('Getting started') && document.body.innerText.includes('2 of ') && document.body.innerText.includes('Add your first customer')`, 'getting-started checklist');
     const settings = await evaluate(`fetch('/api/settings', { headers: { authorization: 'Bearer ' + localStorage.getItem('accessToken') } }).then((r) => r.json())`);
     if (settings['company.name'] !== 'Acme Trading (Pvt) Ltd' || settings['region.currency'] !== 'LKR')
       throw new Error('company not saved: ' + JSON.stringify(settings).slice(0, 300));
@@ -314,6 +336,7 @@ try {
     await waitFor(`document.body.innerText.includes('admin')`, 'admin row');
     await clickText('+ New User');
     await waitFor(`!!document.querySelector('input[placeholder=Username]')`, 'new user form');
+    await type('input[aria-label=Email]', 'clerk.one@example.com');
     await type('input[placeholder=Username]', 'clerk.one');
     await type('input[placeholder="Password (min 8 chars)"]', 'clerkpass1');
     await type('input[placeholder="Confirm password"]', 'clerkpass1');
@@ -379,7 +402,7 @@ try {
   });
 
   await check('Accounts page deletes an unused account', async () => {
-    await evaluate(`window.confirm = () => true`);
+    await evaluate(`window.confirm = () => true; window.__tcAutoConfirm = true`);
     await evaluate(`(() => {
       const row = [...document.querySelectorAll('tr')].find((tr) => tr.innerText.includes('Temporary'));
       [...row.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Delete').click(); return true; })()`);
@@ -432,7 +455,7 @@ try {
 
   // ── W2 screens ───────────────────────────────────────────────────────────
   // Row actions report failures with alert() and ask with confirm(); both would block CDP.
-  const quietDialogs = () => evaluate(`window.confirm = () => true; window.__alerts = []; window.alert = (m) => window.__alerts.push(String(m)); true`);
+  const quietDialogs = () => evaluate(`window.confirm = () => true; window.__tcAutoConfirm = true; window.__alerts = []; window.alert = (m) => window.__alerts.push(String(m)); true`);
   /** Picks, in the nth <select> of the open form, the option whose text contains `text`. */
   const pick = (n, text) => evaluate(`(() => {
     const sel = document.querySelectorAll('form select')[${n}];
@@ -497,7 +520,7 @@ try {
     if (r.status !== 201) throw new Error('create returned ' + r.status);
     await go('/invoices');
     await quietDialogs();
-    await waitFor(`document.body.innerText.includes('INV-9000')`, 'invoice row');
+    await waitFor(`document.body.innerText.includes('INV-0001')`, 'invoice row');
     await evaluate(`(() => {
       const sel = [...document.querySelectorAll('select')].find((x) => x.title.startsWith('Change the status'));
       sel.value = 'POSTED'; sel.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
@@ -506,7 +529,7 @@ try {
     mkdirSync(dl, { recursive: true });
     await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dl });
     await go('/invoices');
-    await evaluate(`(() => { const row = [...document.querySelectorAll('tr')].find((tr) => tr.innerText.includes('INV-9000'));
+    await evaluate(`(() => { const row = [...document.querySelectorAll('tr')].find((tr) => tr.innerText.includes('INV-0001'));
       const b = [...row.querySelectorAll('button')].find((x) => x.textContent.includes('⋮') || x.getAttribute('aria-label'));
       b.click(); return true; })()`);
     await waitFor(`[...document.querySelectorAll('button,[role=menuitem]')].some((x) => x.textContent.trim() === 'Download')`, 'action menu');
@@ -528,8 +551,8 @@ try {
     await go('/payments');
     await quietDialogs();
     await clickText('+ Record Payment');
-    await waitFor(`[...(document.querySelectorAll('form select')[1]?.options ?? [])].some((o) => o.textContent.includes('INV-9000'))`, 'invoice option');
-    await pick(1, 'INV-9000');
+    await waitFor(`[...(document.querySelectorAll('form select')[1]?.options ?? [])].some((o) => o.textContent.includes('INV-0001'))`, 'invoice option');
+    await pick(1, 'INV-0001');
     await type('input[placeholder="Amount"]', '2500.63');
     await pick(3, '1000');
     await fillDates('2026-04-25');
@@ -660,13 +683,13 @@ try {
     await waitFor(`[...document.querySelectorAll('a.report-link')].some((a) => a.textContent.includes('4000 Revenue'))`, 'revenue link');
     await evaluate(`[...document.querySelectorAll('a.report-link')].find((a) => a.textContent.includes('4000 Revenue')).click()`);
     await waitFor(`location.pathname.startsWith('/ledger/account/') && location.search.includes('dateFrom=')`, 'account activity page');
-    await waitFor(`document.querySelector('[data-testid=closing-balance]')?.innerText.includes('2,500.63') && document.body.innerText.includes('INV-9000')`, 'revenue entries');
+    await waitFor(`document.querySelector('[data-testid=closing-balance]')?.innerText.includes('2,500.63') && document.body.innerText.includes('INV-0001')`, 'revenue entries');
     await shot('18b-account-activity');
 
     await go('/customers');
     await rowAction('Acme Ltd', 'Statement');
     await waitFor(`location.pathname.endsWith('/statement') && document.body.innerText.includes('STATEMENT OF ACCOUNT')`, 'statement page');
-    await waitFor(`['INV-9000', 'PAY-000001'].every((t) => document.body.innerText.includes(t)) && document.querySelector('[data-testid=amount-due]').innerText.includes('0.00')`, 'statement lines, nothing due');
+    await waitFor(`['INV-0001', 'PAY-000001'].every((t) => document.body.innerText.includes(t)) && document.querySelector('[data-testid=amount-due]').innerText.includes('0.00')`, 'statement lines, nothing due');
     await shot('18c-statement');
 
     const dl = join(SHOTS, 'downloads');
@@ -682,7 +705,7 @@ try {
     await sleep(300);
     const text = readFileSync(join(dl, csv), 'utf8');
     if (!csv.startsWith('Customer Statement ') || !text.startsWith('\ufeff')) throw new Error('unexpected file ' + csv);
-    if (!text.includes('INV-9000') || !text.includes('2500.63') || text.includes('LKR')) throw new Error('CSV content:\n' + text.slice(0, 400));
+    if (!text.includes('INV-0001') || !text.includes('2500.63') || text.includes('LKR')) throw new Error('CSV content:\n' + text.slice(0, 400));
   });
 
   await check('Cash flow ends at the cash balance; P&L compares with last year (D24)', async () => {
@@ -729,7 +752,7 @@ try {
   await check('Employees page creates an employee and opens the profile', async () => {
     await go('/employees');
     await clickText('+ New Employee');
-    await type('input[placeholder="e.g. CEN-042"]', 'CEN-042');
+    await type('input[placeholder="e.g. E-042"]', 'CEN-042');
     await type('input[placeholder="Full name"]', 'Asha Perera');
     await type('input[placeholder="Department"]', 'Operations');
     await clickText('Save & open profile');
@@ -890,13 +913,31 @@ try {
     await shot('26-backup');
   });
 
+  // D62: automatic backups every N days, with a clear warning while they are off.
+  await check('Automatic backups: off is warned about, every 3 days can be saved', async () => {
+    await waitFor(`document.getElementById('status-card').innerText.includes('Automatic backups are off')`, 'off warning');
+    const folder = join(SHOTS, 'backups');
+    await evaluate(`document.querySelector('button[role=switch][aria-label="Automatic backups"]').click(); true`);
+    await evaluate(`(() => {
+      const set = (sel, v) => { const el = document.querySelector(sel);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+        el.dispatchEvent(new Event('input', { bubbles: true })); };
+      set('input[aria-label="Back up every (days)"]', '3');
+      set('input[aria-label="Automatic backup folder"]', ${JSON.stringify(folder)});
+      return true; })()`);
+    await clickText('Save automatic backup settings');
+    await waitFor(`document.getElementById('dl-msg').textContent.includes('every 3 days')`, 'saved');
+    await waitFor(`document.getElementById('status-card').innerText.includes('Automatic backup: every 3 days')`, 'status shows the gap');
+    await shot('26b-automatic-backup');
+  });
+
   await check('Payments page voids a payment and the invoice is owed again (D18)', async () => {
     await go('/payments');
     await rowAction('PAY-000001', 'Void');
     await waitFor(`!!document.querySelector('[role=dialog]')?.innerText.includes('PAY-000001')`, 'confirm dialog');
     await clickText('Void payment');
     await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('PAY-000001') && tr.innerText.includes('VOID'))`, 'payment marked VOID');
-    const inv = (await api('GET', '/api/invoices')).body.data.find((i) => i.invoiceNumber === 'INV-9000');
+    const inv = (await api('GET', '/api/invoices')).body.data.find((i) => i.invoiceNumber === 'INV-0001');
     if (inv.status !== 'POSTED' || inv.amountPaid !== '0.00') throw new Error(`invoice is ${inv.status} with ${inv.amountPaid} paid`);
     await shot('27-payment-void');
   });
@@ -908,14 +949,14 @@ try {
     };
     await go('/credit-notes');
     await clickText('+ New Credit Note');
-    await waitFor(`[...(document.querySelectorAll('form select')[0]?.options ?? [])].some((o) => o.textContent.includes('INV-9000'))`, 'invoice option');
-    await pick(0, 'INV-9000');
+    await waitFor(`[...(document.querySelectorAll('form select')[0]?.options ?? [])].some((o) => o.textContent.includes('INV-0001'))`, 'invoice option');
+    await pick(0, 'INV-0001');
     await waitFor(`document.querySelector('input[placeholder=Amount]').value === '2500.63'`, 'amount defaults to what is owed');
     await setAmount('500');
     await type('input[placeholder^="e.g. 10%"]', 'Discount for late delivery');
     await clickText('Save Note');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('CN-000001') && tr.innerText.includes('INV-9000'))`, 'credit note row');
-    const inv = async () => (await api('GET', '/api/invoices')).body.data.find((i) => i.invoiceNumber === 'INV-9000');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('CN-000001') && tr.innerText.includes('INV-0001'))`, 'credit note row');
+    const inv = async () => (await api('GET', '/api/invoices')).body.data.find((i) => i.invoiceNumber === 'INV-0001');
     if ((await inv()).amountCredited !== '500.00') throw new Error('invoice not credited');
     const ar = (await api('GET', '/api/reports/ar-aging')).body.grandTotal;
     if (ar !== 2000.63) throw new Error('AR ageing shows ' + ar);
@@ -987,7 +1028,7 @@ try {
     const accounts = (await api('GET', '/api/accounts')).body;
     const acc = (code) => accounts.find((a) => a.code === code).id;
     for (const [name, rate] of [['State 6%', 6], ['City 2%', 2]]) {
-      const r = await api('POST', '/api/tax-codes', { name, rate, salesAccountId: acc('2300'), purchaseAccountId: acc('1400') });
+      const r = await api('POST', '/api/tax-codes', { name, rate, salesAccountId: acc('2400'), purchaseAccountId: acc('1400') });
       if (r.status !== 201) throw new Error(name + ' answered ' + r.status);
     }
     await go('/taxes');
@@ -1080,7 +1121,7 @@ try {
       el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
     // Chart of accounts: a payable, a USD bank account, and an edit.
     await go('/accounts');
-    for (const [code, name, type, currency] of [['2400', 'Telephone Payable', 'LIABILITY', ''], ['1020', 'USD Bank', 'ASSET', 'USD']]) {
+    for (const [code, name, type, currency] of [['2510', 'Telephone Payable', 'LIABILITY', ''], ['1020', 'USD Bank', 'ASSET', 'USD']]) {
       await clickText('+ New Account');
       await waitFor(`!!document.querySelector('form[aria-label="Account"]')`, 'account form');
       await setv('input[placeholder="Code (e.g. 1000)"]', code);
@@ -1091,20 +1132,20 @@ try {
       await waitFor(`document.body.innerText.includes(${JSON.stringify(name)})`, name);
     }
     await rowAction('Telephone Payable', 'Edit');
-    await waitFor(`document.body.innerText.includes('Edit 2400')`, 'edit form');
+    await waitFor(`document.body.innerText.includes('Edit 2510')`, 'edit form');
     await setv('input[placeholder="Account Name"]', 'Telephone & Internet Payable');
     await clickText('Save Changes');
     await waitFor(`document.body.innerText.includes('Telephone & Internet Payable')`, 'renamed');
     await shot('36-accounts-edit');
 
-    // The senior's example as a journal entry, then opened in full.
+    // A telephone bill accrued by journal entry, then opened in full.
     await go('/ledger');
     await clickText('+ New Journal Entry');
     await setv('input[aria-label="Entry date"]', '2026-10-05');
     await setv('input[placeholder^="Description"]', 'Telephone bill September');
     await pickIn('select[aria-label="Account for line 1"]', '6000');
     await setv('input[aria-label="Debit for line 1"]', '18337.13');
-    await pickIn('select[aria-label="Account for line 2"]', '2400');
+    await pickIn('select[aria-label="Account for line 2"]', '2510');
     await setv('input[aria-label="Credit for line 2"]', '18337.13');
     await waitFor(`document.querySelector('[data-testid=je-difference]').innerText.includes('Balanced')`, 'balanced');
     await clickText('Post Entry');
@@ -1124,7 +1165,7 @@ try {
     await evaluate(`(() => { const nums = document.querySelectorAll('form input[type=number]'); nums[1].focus(); return true; })()`);
     await send('Input.insertText', { text: '5000' });
     await pickIn('select[aria-label="Account for line 1"]', '6000');
-    await pickIn('select[aria-label="Payable account"]', '2400');
+    await pickIn('select[aria-label="Payable account"]', '2510');
     await fillDates('2026-10-06', true);
     await shot('37c-bill-payable');
     await clickText('Save Bill');
@@ -1134,7 +1175,7 @@ try {
     await go('/bills');
     await rowAction(bill.billNumber, 'Post');
     await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${JSON.stringify(bill.billNumber)}) && tr.innerText.includes('POSTED'))`, 'bill posted');
-    const owed = (await api('GET', '/api/ledger/trial-balance')).body.find((r) => r.account.code === '2400');
+    const owed = (await api('GET', '/api/ledger/trial-balance')).body.find((r) => r.account.code === '2510');
     if (!owed || owed.balance !== 23337.13) throw new Error('telephone payable ' + JSON.stringify(owed && owed.balance));
 
     // Paying the payable account directly.
@@ -1142,14 +1183,14 @@ try {
     await clickText('+ Record Payment');
     await setv('form select', 'ACCOUNT', 0);
     await waitFor(`!!document.querySelector('select[aria-label="Payable account"]')`, 'payable picker');
-    await pickIn('select[aria-label="Payable account"]', '2400');
+    await pickIn('select[aria-label="Payable account"]', '2510');
     await setv('input[placeholder="Amount"]', '18337.13');
     await pick(3, '1000');
     await fillDates('2026-10-07');
     await shot('38-pay-payable-account');
     await clickText('Record Payment');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('18,337.13') && tr.innerText.includes('2400'))`, 'payable payment listed');
-    const left = (await api('GET', '/api/ledger/trial-balance')).body.find((r) => r.account.code === '2400');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('18,337.13') && tr.innerText.includes('2510'))`, 'payable payment listed');
+    const left = (await api('GET', '/api/ledger/trial-balance')).body.find((r) => r.account.code === '2510');
     if (left.balance !== 5000) throw new Error('payable after payment ' + left.balance);
 
     // The USD account: a deposit in USD by journal entry, then its activity in USD.
@@ -1187,7 +1228,7 @@ try {
     await clickText('Lock');
     await waitFor(`document.querySelector('[data-testid=lock-status]')?.innerText.includes('30 April 2026')`, 'locked');
     const cash = (await api('GET', '/api/accounts')).body.find((a) => a.code === '1000').id;
-    const inv = (await api('GET', '/api/invoices')).body.data.find((i) => i.invoiceNumber === 'INV-9000');
+    const inv = (await api('GET', '/api/invoices')).body.data.find((i) => i.invoiceNumber === 'INV-0001');
     const late = await api('POST', '/api/payments', { type: 'AR', invoiceId: inv.id, date: '2026-04-30', amount: 1, paymentMethod: 'CASH', paymentAccountId: cash });
     if (late.status !== 400 || !String(late.body.message).startsWith('The books are locked up to and including 2026-04-30'))
       throw new Error(`payment on the lock date answered ${late.status} ${JSON.stringify(late.body)}`);
@@ -1298,6 +1339,8 @@ try {
     await clickText('+ New product or service');
     await waitFor(`!!document.querySelector('input[aria-label="Name"]')`, 'item dialog');
     await type('input[aria-label="Name"]', 'Ceylon Tea 400g');
+    // D75: new products are not counted unless chosen.
+    await evaluate(`document.querySelector('[data-testid=item-type-INVENTORY]').click()`);
     await type('input[aria-label="Sale price"]', '850');
     await type('input[aria-label="Purchase cost"]', '500');
     await type('input[aria-label="Reorder point"]', '5');

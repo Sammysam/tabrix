@@ -177,6 +177,28 @@ pub async fn report_941(
     Ok(Json(us_reports::form_941(&s.db, year, quarter).await?))
 }
 
+/// D70: one state's quarter (withholding return, unemployment wage report, leave, local).
+pub async fn report_state(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Query(q): Params,
+) -> AppResult<Json<Value>> {
+    let (year, quarter) = dto::report_period(&q, true)?;
+    let state = q.get("state").map(String::as_str).unwrap_or_default();
+    Ok(Json(us_reports::state_quarter(&s.db, state, year, quarter).await?))
+}
+
+/// D70: one state's annual reconciliation.
+pub async fn report_state_annual(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Query(q): Params,
+) -> AppResult<Json<Value>> {
+    let (year, _) = dto::report_period(&q, false)?;
+    let state = q.get("state").map(String::as_str).unwrap_or_default();
+    Ok(Json(us_reports::state_annual(&s.db, state, year).await?))
+}
+
 pub async fn report_940(
     State(s): State<AppState>,
     _a: Authorized<perm::Payroll>,
@@ -193,6 +215,87 @@ pub async fn report_w2(
 ) -> AppResult<Json<Value>> {
     let (year, _) = dto::report_period(&q, false)?;
     Ok(Json(us_reports::w2(&s.db, year).await?))
+}
+
+// ─── States the company is registered in, reciprocity (D63) ─────────────────
+
+pub async fn states(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+    Ok(Json(payroll::us_states::overview(&s.db).await?))
+}
+
+/// D67: the built-in disability and paid leave programs with their 2026 sources.
+pub async fn leave_programs(_a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+    Ok(Json(payroll::us_leave::catalog()))
+}
+
+/// D68: each state's 2026 unemployment wage base, new-employer rate and extra charges.
+pub async fn unemployment_defaults(_a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+    Ok(Json(payroll::us_unemployment::catalog()))
+}
+
+/// D69: the company's localities and the built-in ones it can add.
+pub async fn localities(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+    Ok(Json(payroll::us_local::overview(&s.db).await?))
+}
+
+pub async fn locality_put(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path(code): Path<String>,
+    body: JsonBody,
+) -> AppResult<Json<Value>> {
+    let l = dto::locality(code, body.object())?;
+    Ok(Json(payroll::us_local::put(&s.db, l).await?))
+}
+
+pub async fn locality_delete(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path(code): Path<String>,
+) -> AppResult<StatusCode> {
+    payroll::us_local::delete(&s.db, &code.trim().to_ascii_uppercase()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn state_put(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path(state): Path<String>,
+    body: JsonBody,
+) -> AppResult<Json<Value>> {
+    let state = dto::state_code(&state)?;
+    let r = dto::registration(state, body.object())?;
+    Ok(Json(payroll::us_states::put_registration(&s.db, r).await?))
+}
+
+pub async fn state_delete(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path(state): Path<String>,
+) -> AppResult<StatusCode> {
+    let state = dto::state_code(&state)?;
+    payroll::us_states::delete_registration(&s.db, &state).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn reciprocity_add(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    body: JsonBody,
+) -> AppResult<(StatusCode, Json<Value>)> {
+    let (work, resident) = dto::reciprocity(body.object())?;
+    payroll::us_states::add_reciprocity(&s.db, &work, &resident).await?;
+    Ok((StatusCode::CREATED, Json(payroll::us_states::overview(&s.db).await?)))
+}
+
+pub async fn reciprocity_remove(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path((work, resident)): Path<(String, String)>,
+) -> AppResult<StatusCode> {
+    let (work, resident) = (dto::state_code(&work)?, dto::state_code(&resident)?);
+    payroll::us_states::remove_reciprocity(&s.db, &work, &resident).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ─── State income tax rules ─────────────────────────────────────────────────
@@ -219,5 +322,51 @@ pub async fn state_tax_delete(
 ) -> AppResult<StatusCode> {
     let state = dto::state_code(&state)?;
     us_state::delete_rule(&s.db, &state).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// D83: `GET /payroll/us/prior?year` — payroll paid before TallyCheck in a year.
+pub async fn prior_list(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Query(q): Query<HashMap<String, String>>,
+) -> AppResult<Json<Value>> {
+    let year = match q.get("year").map(|y| y.trim()).filter(|y| !y.is_empty()) {
+        Some(y) => y.parse::<i32>().map_err(|_| app_core::AppError::bad_request("year must be a number"))?,
+        None => app_core::time::today_local().format("%Y").to_string().parse().unwrap_or(2026),
+    };
+    Ok(Json(payroll::us_prior::list_json(&s.db, year).await?))
+}
+
+/// D83: `POST /payroll/us/prior` (201).
+pub async fn prior_create(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    body: JsonBody,
+) -> AppResult<(StatusCode, Json<Value>)> {
+    let input = dto::prior(body.object())?;
+    Ok((StatusCode::CREATED, Json(payroll::us_prior::create(&s.db, input).await?)))
+}
+
+/// D83: `PUT /payroll/us/prior/:id` (the whole row; figures left out are worked out again).
+pub async fn prior_update(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path(id): Path<String>,
+    body: JsonBody,
+) -> AppResult<Json<Value>> {
+    parse_uuid(&id)?;
+    let input = dto::prior(body.object())?;
+    Ok(Json(payroll::us_prior::update(&s.db, &id, input).await?))
+}
+
+/// D83: `DELETE /payroll/us/prior/:id` (204).
+pub async fn prior_delete(
+    State(s): State<AppState>,
+    _a: Authorized<perm::Payroll>,
+    Path(id): Path<String>,
+) -> AppResult<StatusCode> {
+    parse_uuid(&id)?;
+    payroll::us_prior::delete(&s.db, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

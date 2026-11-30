@@ -90,7 +90,7 @@ impl App {
             .await?;
         auth::users::create_user(
             &self.db,
-            auth::users::CreateUser { username: username.into(), password: "password123".into(), role_id },
+            auth::users::CreateUser { username: username.into(), email: None, password: "password123".into(), role_id },
         )
         .await?;
         let login = self
@@ -153,7 +153,7 @@ async fn full_login_and_two_factor_flow() -> TestResult {
     assert_eq!(me.body["username"], "admin");
     assert_eq!(me.body["isTwoFactorEnabled"], json!(true));
     assert_eq!(me.body["role"]["name"], "Admin");
-    assert_eq!(me.body["role"]["permissions"].as_array().map(Vec::len), Some(17));
+    assert_eq!(me.body["role"]["permissions"].as_array().map(Vec::len), Some(18));
     assert!(me.body.get("passwordHash").is_none());
 
     // Second login: 2FA is required and verify issues the access token.
@@ -357,7 +357,7 @@ async fn roles_endpoints_match_reference_contract() -> TestResult {
     let admin = app.signed_in("admin", "Admin").await?;
 
     let catalog = app.call(Method::GET, "/api/roles/permissions", Some(&admin), None).await?;
-    assert_eq!(catalog.body.as_array().map(Vec::len), Some(17));
+    assert_eq!(catalog.body.as_array().map(Vec::len), Some(18));
     assert_eq!(catalog.body[7], json!({"key": "invoices:all", "label": "Invoices — see everyone's (not just own)"}));
 
     let roles = app.call(Method::GET, "/api/roles", Some(&admin), None).await?;
@@ -684,7 +684,7 @@ async fn invoice_to_payment_flow_with_bills_and_expenses() -> TestResult {
         )
         .await?;
     assert_eq!(inv.status, StatusCode::CREATED);
-    assert_eq!(inv.body["invoiceNumber"], "INV-9000");
+    assert_eq!(inv.body["invoiceNumber"], "INV-0001");
     assert_eq!(inv.body["dueDate"], "2026-05-01");
     assert_eq!(inv.body["lines"][0]["amount"], json!(2500.63));
     assert!(inv.body.get("customer").is_none());
@@ -1590,7 +1590,8 @@ async fn credit_and_debit_notes_through_the_api() -> TestResult {
 async fn bank_reconciliation_through_the_api() -> TestResult {
     let app = App::new().await?;
     let admin = app.signed_in("admin", "Admin").await?;
-    let clerk = app.signed_in("clerk", "Viewer").await?;
+    let viewer = app.signed_in("viewer", "Viewer").await?;
+    let clerk = app.with_permissions(&admin, "clerk", &["ledger", "ledger:post"]).await?;
     app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
     let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
     let id_of = |code: &str| -> Result<String, Box<dyn std::error::Error>> {
@@ -1610,7 +1611,16 @@ async fn bank_reconciliation_through_the_api() -> TestResult {
         .await?;
 
     let start = json!({"accountId": cash, "statementDate": "2026-04-30", "statementBalance": 1000});
-    // The Viewer role has `ledger`, so it may reconcile; an income account may not be reconciled.
+    // D80: the Viewer role only looks — it can neither reconcile nor post a journal entry.
+    let looked = app.call(Method::POST, "/api/reconciliations", Some(&viewer), Some(start.clone())).await?;
+    assert_eq!(looked.status, StatusCode::FORBIDDEN);
+    let entry = json!({"date": "2026-04-30", "description": "x", "lines": [
+        {"accountId": cash, "debit": 1, "credit": 0}, {"accountId": revenue, "debit": 0, "credit": 1}]});
+    let posted = app.call(Method::POST, "/api/ledger/entries", Some(&viewer), Some(entry)).await?;
+    assert_eq!(posted.status, StatusCode::FORBIDDEN);
+    let seen = app.call(Method::GET, "/api/ledger/entries", Some(&viewer), None).await?;
+    assert_eq!(seen.status, StatusCode::OK, "the Viewer still sees the ledger");
+    // `ledger:post` may reconcile; an income account may not be reconciled.
     let not_bank = app
         .call(
             Method::POST,
@@ -1781,6 +1791,127 @@ async fn company_and_region_settings_are_validated_and_drive_the_financial_year(
     let pl = app.call(Method::GET, "/api/reports/profit-loss", Some(&admin), None).await?;
     let from = pl.body["dateFrom"].as_str().unwrap_or("").to_string();
     assert!(from.ends_with("-04-01"), "default dateFrom {from}");
+    Ok(())
+}
+
+/// D79: US sales tax paid to vendors is part of the cost. A code whose purchase tax is not
+/// recoverable needs no purchase account; bills, expenses and debit notes post that tax with
+/// their own account, and the tax return owes all the tax collected.
+#[tokio::test]
+async fn us_sales_tax_on_purchases_is_part_of_the_cost() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("admin", "Admin").await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let payable = app
+        .call(
+            Method::POST,
+            "/api/accounts",
+            Some(&admin),
+            Some(json!({"code": "2400", "name": "Sales Tax Payable", "type": "LIABILITY"})),
+        )
+        .await?;
+    let payable_id = payable.body["id"].as_str().ok_or("payable")?.to_string();
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let id_of = |code: &str| -> Result<String, Box<dyn std::error::Error>> {
+        Ok(accounts.body.as_array().ok_or("accounts")?.iter().find(|a| a["code"] == code).ok_or("code")?["id"]
+            .as_str()
+            .ok_or("id")?
+            .to_string())
+    };
+    let (revenue, expense, cash) = (id_of("4000")?, id_of("6000")?, id_of("1000")?);
+    let code = app
+        .call(
+            Method::POST,
+            "/api/tax-codes",
+            Some(&admin),
+            Some(json!({"name": "Sales Tax 8.25%", "rate": 8.25, "salesAccountId": payable_id, "purchaseTaxRecoverable": false})),
+        )
+        .await?;
+    assert_eq!(code.status, StatusCode::CREATED, "{}", code.body);
+    assert_eq!(code.body["purchaseTaxRecoverable"], json!(false));
+    let tax = code.body["id"].as_str().ok_or("code")?.to_string();
+    let balance = |id: String| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let r = app.call(Method::GET, &format!("/api/ledger/balance/{id}"), Some(admin), None).await?;
+            Ok::<Value, Box<dyn std::error::Error>>(r.body["balance"].clone())
+        }
+    };
+
+    // A sale of 1,000.00: 82.50 of sales tax owed.
+    let cust = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": "Acme"}))).await?;
+    let inv = app
+        .call(Method::POST, "/api/invoices", Some(&admin), Some(json!({"customerId": cust.body["id"], "date": "2026-04-01",
+            "lines": [{"description": "Bike", "quantity": 1, "unitPrice": 1000, "accountId": revenue, "taxCodeId": tax}]})))
+        .await?;
+    app.call(
+        Method::POST,
+        &format!("/api/invoices/{}/post", inv.body["id"].as_str().ok_or("inv")?),
+        Some(&admin),
+        None,
+    )
+    .await?;
+
+    // Supplies of 200.00 + 16.50 tax: the whole 216.50 is the expense.
+    let vendor = app.call(Method::POST, "/api/vendors", Some(&admin), Some(json!({"name": "Supply Co"}))).await?;
+    let bill = app
+        .call(Method::POST, "/api/bills", Some(&admin), Some(json!({"vendorId": vendor.body["id"], "date": "2026-04-03",
+            "lines": [{"description": "Supplies", "quantity": 1, "unitPrice": 200, "accountId": expense, "taxCodeId": tax}]})))
+        .await?;
+    assert_eq!((bill.body["taxAmount"].as_str(), bill.body["totalAmount"].as_str()), (Some("16.50"), Some("216.50")));
+    let bill_id = bill.body["id"].as_str().ok_or("bill")?.to_string();
+    let posted = app.call(Method::POST, &format!("/api/bills/{bill_id}/post"), Some(&admin), None).await?;
+    assert!(posted.status.is_success(), "{}", posted.body);
+    assert_eq!(balance(expense.clone()).await?, json!(216.5));
+    assert_eq!(balance(payable_id.clone()).await?, json!(82.5), "purchase tax never reduces the tax owed");
+
+    // An expense of 108.25 including tax: all of it is the expense.
+    let exp = app
+        .call(
+            Method::POST,
+            "/api/expenses",
+            Some(&admin),
+            Some(json!({"date": "2026-04-05", "description": "Cleaning",
+            "amount": 108.25, "expenseAccountId": expense, "paymentAccountId": cash, "taxCodeId": tax})),
+        )
+        .await?;
+    assert_eq!(exp.status, StatusCode::CREATED, "{}", exp.body);
+    app.call(
+        Method::POST,
+        &format!("/api/expenses/{}/post", exp.body["id"].as_str().ok_or("exp")?),
+        Some(&admin),
+        None,
+    )
+    .await?;
+    assert_eq!(balance(expense.clone()).await?, json!(324.75));
+
+    // A debit note of 108.25 with the code takes the whole 108.25 off the cost.
+    let dn = app
+        .call(
+            Method::POST,
+            "/api/debit-notes",
+            Some(&admin),
+            Some(json!({"billId": bill_id, "date": "2026-04-06",
+            "reason": "Returned", "amount": 108.25, "accountId": expense, "taxCodeId": tax})),
+        )
+        .await?;
+    assert_eq!(dn.status, StatusCode::CREATED, "{}", dn.body);
+    assert_eq!(balance(expense.clone()).await?, json!(216.5));
+    assert_eq!(balance(payable_id.clone()).await?, json!(82.5));
+
+    let ret =
+        app.call(Method::GET, "/api/reports/tax?dateFrom=2026-04-01&dateTo=2026-04-30", Some(&admin), None).await?;
+    assert_eq!(ret.status, StatusCode::OK, "{}", ret.body);
+    // Tax in costs: 16.50 + 8.25 − 8.25 = 16.50; nothing is claimed back.
+    assert_eq!(
+        (
+            ret.body["totals"]["outputTax"].clone(),
+            ret.body["totals"]["inputTax"].clone(),
+            ret.body["totals"]["taxInCosts"].clone()
+        ),
+        (json!(82.5), json!(0), json!(16.5))
+    );
+    assert_eq!(ret.body["netTax"], json!(82.5));
     Ok(())
 }
 
@@ -2259,7 +2390,7 @@ async fn payable_accounts_account_edits_and_a_usd_bank_account() -> TestResult {
             .and_then(|rows| rows.iter().find(|r| r["account"]["code"] == code).map(|r| r["balance"].clone()))
     };
 
-    // The senior's example: a telephone bill accrued by journal entry, owed on its own payable.
+    // Example: a telephone bill accrued by journal entry, owed on its own payable.
     let je = app
         .call(
             Method::POST,
@@ -3695,7 +3826,7 @@ async fn us_payroll_settings_w4_and_preview_through_the_api() -> TestResult {
                "futaWages": 2000, "futa": 12, "sutaWages": 2000, "suta": 54,
                "employeeTaxes": 309.15, "netPay": 1690.85, "employerTaxes": 219, "costToEmployer": 2219})
     );
-    assert_eq!(r.body["notes"], json!(["Local (city / county) income tax is not included."]));
+    assert_eq!(r.body["notes"], json!(["No local (city / county) taxes are set for this employee."]));
     assert_eq!(r.body["stateTax"], json!({"state": "TX", "configured": true, "wages": 2000, "tax": 0}));
 
     let r = preview(json!({"employeeId": emp[1]})).await?;
@@ -3802,6 +3933,135 @@ async fn us_employee(
         assert_eq!(r.status, StatusCode::OK, "{}", r.body);
     }
     Ok(id)
+}
+
+/// D83: payroll paid before TallyCheck. Texas (no state income tax), biweekly, SUTA $9,000 base.
+/// A US-201, salary $52,000 → gross 2,000.00, federal 156.15 (as in the run test below).
+/// Before TallyCheck: 2026-09-25 gross 183,500 (FIT 30,000; SS 11,377.00; Medicare 2,660.75),
+/// 2026-10-16 gross 500 (FIT 50; SS 31.00; Medicare 7.25). Worked out by the server: SS wages
+/// 183,500 then 500 (base 184,500), FUTA wages 7,000 then 0, SUTA wages 9,000 then 0.
+/// The pay run on 2026-11-06: SS wages only 500 left → SS 31.00 each; FUTA and SUTA 0;
+/// Medicare 29.00 (YTD Medicare wages 186,000 < 200,000, no Additional Medicare).
+/// W-2: box 1 186,000; box 2 30,206.15; box 3 184,500; box 4 11,439.00; box 5 186,000; box 6 2,697.00.
+/// 941 Q4: line 2 2,500; line 3 206.15; 5a 1,000 → 124.00; 5c 2,500 → 72.50; line 6 402.65 =
+/// liability (prior 126.50 + run 276.15), line 7 0; line 13 126.50 (deposited by the old provider).
+/// 940: line 3 186,000; line 5 179,000; line 7 7,000; line 8 42.00.
+#[tokio::test]
+async fn us_payroll_before_tallycheck_counts_towards_limits_and_forms() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    us_company(&app, &admin, json!({})).await?;
+    let a = us_employee(
+        &app,
+        &admin,
+        "US-201",
+        json!({}),
+        json!({"workState": "TX", "payType": "SALARY", "annualSalary": 52000}),
+    )
+    .await?;
+    let prior = "/api/payroll/us/prior";
+
+    let future = json!({"employeeId": a, "payDate": "2099-01-01", "gross": 100});
+    let r = app.call(Method::POST, prior, Some(&admin), Some(future)).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r =
+        app.call(Method::POST, prior, Some(&admin), Some(json!({"employeeId": a, "payDate": "2026-09-25"}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "gross is required");
+
+    let q3 = json!({"employeeId": a, "payDate": "2026-09-25", "gross": 183500, "federalIncomeTax": 30000,
+        "socialSecurityEmployee": 11377, "medicareEmployee": 2660.75, "notes": "Old provider Jan-Sep"});
+    let r = app.call(Method::POST, prior, Some(&admin), Some(q3)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(
+        (r.body["workState"].clone(), r.body["sutaState"].clone(), r.body["socialSecurityWages"].clone()),
+        (json!("TX"), json!("TX"), json!(183500))
+    );
+    assert_eq!((r.body["futaWages"].clone(), r.body["sutaWages"].clone()), (json!(7000), json!(9000)));
+    assert_eq!(
+        (r.body["socialSecurityEmployer"].clone(), r.body["medicareEmployer"].clone()),
+        (json!(11377), json!(2660.75))
+    );
+    let oct = json!({"employeeId": a, "payDate": "2026-10-16", "gross": 500, "federalIncomeTax": 50,
+        "socialSecurityEmployee": 31, "medicareEmployee": 7.25});
+    let r = app.call(Method::POST, prior, Some(&admin), Some(oct)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(
+        (r.body["socialSecurityWages"].clone(), r.body["futaWages"].clone(), r.body["sutaWages"].clone()),
+        (json!(500), json!(0), json!(0))
+    );
+    let oct_id = id_of(&r.body);
+    let listed = app.call(Method::GET, &format!("{prior}?year=2026"), Some(&admin), None).await?;
+    assert_eq!(listed.body["rows"].as_array().map(Vec::len), Some(2));
+    assert_eq!(listed.body["totals"]["gross"], json!(184000));
+
+    // The pay run counts the limits already used.
+    let period = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(period)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let line = us_line(&r.body, "US-201");
+    assert_eq!(
+        (line["gross"].clone(), line["federalIncomeTax"].clone(), line["socialSecurityWages"].clone()),
+        (json!(2000), json!(156.15), json!(500))
+    );
+    assert_eq!(
+        (line["socialSecurityEmployee"].clone(), line["medicareEmployee"].clone(), line["additionalMedicare"].clone()),
+        (json!(31), json!(29), json!(0))
+    );
+    assert_eq!((line["futa"].clone(), line["suta"].clone()), (json!(0), json!(0)));
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let posted = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert!(posted.status.is_success(), "{}", posted.body);
+
+    // Nothing can be dated on or after the employee's first TallyCheck pay run.
+    let late = json!({"employeeId": a, "payDate": "2026-11-06", "gross": 10});
+    let r = app.call(Method::POST, prior, Some(&admin), Some(late)).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        r.body["message"],
+        json!(
+            "Payroll before TallyCheck must be dated before this employee's first pay run in TallyCheck (2026-11-06)"
+        )
+    );
+
+    let w2 = app.call(Method::GET, "/api/payroll/us/reports/w2?year=2026", Some(&admin), None).await?;
+    let e = &w2.body["employees"][0];
+    assert_eq!(
+        (
+            e["box1"].clone(),
+            e["box2"].clone(),
+            e["box3"].clone(),
+            e["box4"].clone(),
+            e["box5"].clone(),
+            e["box6"].clone()
+        ),
+        (json!(186000), json!(30206.15), json!(184500), json!(11439), json!(186000), json!(2697))
+    );
+    let f941 = app.call(Method::GET, "/api/payroll/us/reports/941?year=2026&quarter=4", Some(&admin), None).await?;
+    let b = &f941.body;
+    assert_eq!((b["line2"].clone(), b["line3"].clone()), (json!(2500), json!(206.15)));
+    assert_eq!((b["line5a"]["wages"].clone(), b["line5a"]["tax"].clone()), (json!(1000), json!(124)));
+    assert_eq!((b["line5c"]["wages"].clone(), b["line5c"]["tax"].clone()), (json!(2500), json!(72.5)));
+    assert_eq!((b["line6"].clone(), b["line7"].clone(), b["line13"].clone()), (json!(402.65), json!(0), json!(126.5)));
+    assert_eq!(b["payRuns"], json!(1), "payroll before TallyCheck is not a pay run");
+    let f940 = app.call(Method::GET, "/api/payroll/us/reports/940?year=2026", Some(&admin), None).await?;
+    assert_eq!(
+        (
+            f940.body["line3"].clone(),
+            f940.body["line5"].clone(),
+            f940.body["line7"].clone(),
+            f940.body["line8"].clone()
+        ),
+        (json!(186000), json!(179000), json!(7000), json!(42))
+    );
+
+    // Removing a row; the activity log says what happened.
+    let r = app.call(Method::DELETE, &format!("{prior}/{oct_id}"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    let log = app.call(Method::GET, "/api/audit-logs?limit=50", Some(&admin), None).await?;
+    let text = log.body.to_string();
+    assert!(text.contains("Entered payroll from before TallyCheck"), "{text}");
+    assert!(text.contains("Posted a US pay run to the ledger"), "{text}");
+    Ok(())
 }
 
 /// D43 US pay runs (ported from the web edition's `tests/api/us-payroll-runs.test.ts`).
@@ -4019,6 +4279,37 @@ async fn us_pay_runs_post_pay_deposit_and_void() -> TestResult {
         app.call(Method::GET, &format!("{runs}/not-a-uuid"), Some(&admin), None).await?.status,
         StatusCode::BAD_REQUEST
     );
+    Ok(())
+}
+
+/// D72 / N8: a US company does not see the untouched Sri Lankan payroll accounts, the staff loan
+/// and staff deduction accounts included; they come back with Sri Lankan payroll.
+#[tokio::test]
+async fn us_payroll_switches_off_the_sri_lankan_accounts() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    use_usd(&app, &admin).await?;
+    let active = |code: &'static str| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let r = app.call(Method::GET, "/api/accounts", Some(admin), None).await?;
+            // The list holds active accounts only: a switched-off account is not in it.
+            let listed = r.body.as_array().ok_or("accounts")?.iter().any(|a| a["code"] == code);
+            Ok::<Value, Box<dyn std::error::Error>>(json!(listed))
+        }
+    };
+    let settings = "/api/payroll/us/settings";
+    let r = app.call(Method::PATCH, settings, Some(&admin), Some(json!({"country": "US", "state": "TX"}))).await?;
+    assert!(r.status.is_success(), "{}", r.body);
+    for code in ["1300", "2210", "2260", "6110"] {
+        assert_eq!(active(code).await?, json!(false), "{code} is switched off for a US company");
+    }
+    let r = app.call(Method::PATCH, settings, Some(&admin), Some(json!({"country": "LK"}))).await?;
+    assert!(r.status.is_success(), "{}", r.body);
+    for code in ["1300", "2260"] {
+        assert_eq!(active(code).await?, json!(true), "{code} is back for Sri Lankan payroll");
+    }
     Ok(())
 }
 
@@ -4289,9 +4580,9 @@ async fn us_payroll_state_income_tax_rules() -> TestResult {
     let ga = us_employee(
         &app,
         &admin,
-        "US-GA",
+        "US-OR",
         json!({}),
-        json!({"workState": "GA", "payType": "HOURLY", "hourlyRate": 25.5}),
+        json!({"workState": "OR", "payType": "HOURLY", "hourlyRate": 25.5}),
     )
     .await?;
     us_employee(
@@ -4311,9 +4602,12 @@ async fn us_payroll_state_income_tax_rules() -> TestResult {
     let list = r.body.as_array().ok_or("list")?;
     let tx = list.iter().find(|s| s["state"] == "TX").ok_or("TX")?;
     assert_eq!((&tx["builtIn"], &tx["method"]), (&json!(true), &json!("NONE")));
-    assert_eq!(list.iter().filter(|s| s["builtIn"] == true).count(), 9);
+    assert_eq!(list.iter().filter(|s| s["kind"] == "NO_TAX").count(), 9);
+    // D64: Colorado has a built-in 2026 rule; Oregon (no built-in rule yet) still needs one.
+    let co_built_in = list.iter().find(|s| s["state"] == "CO").ok_or("CO")?;
+    assert_eq!((&co_built_in["kind"], &co_built_in["flatRate"]), (&json!("BUILT_IN"), &json!(4.4)));
     let open: Vec<Value> = list.iter().filter(|s| s["method"].is_null()).map(|s| s["state"].clone()).collect();
-    assert_eq!(open, vec![json!("CO"), json!("GA")]);
+    assert_eq!(open, vec![json!("OR")]);
 
     let put = |state: &str, body: Value| us_send(&app, Method::PUT, format!("{rules}/{state}"), &admin, Some(body));
     assert_eq!(put("TX", co_rule.clone()).await?.body["message"], json!("TX has no state income tax on wages"));
@@ -4352,35 +4646,36 @@ async fn us_payroll_state_income_tax_rules() -> TestResult {
     let preview = |body: Value| app.call(Method::POST, "/api/payroll/us/preview", Some(&admin), Some(body));
     let p = preview(json!({"employeeId": co, "payDate": "2026-11-06"})).await?.body;
     assert_eq!(p["stateTax"], json!({"state": "CO", "configured": true, "wages": 2000, "tax": 69.23}));
-    assert_eq!(p["taxes"]["netPay"], json!(1621.62));
+    // D67: less Colorado FAMLI 0.44% × 2,000 = 8.80.
+    assert_eq!(p["taxes"]["netPay"], json!(1612.82));
     let p = preview(json!({"employeeId": ga, "hours": 80, "payDate": "2026-11-06"})).await?.body;
     assert_eq!(p["stateTax"]["configured"], json!(false));
     assert!(p["notes"].as_array().is_some_and(|n| n
         .iter()
-        .any(|n| n.as_str().is_some_and(|n| n.starts_with("No state income tax rules for GA yet")))));
+        .any(|n| n.as_str().is_some_and(|n| n.starts_with("No state income tax rules for OR yet")))));
 
     // A state without rules stops posting; once entered, posting picks it up.
     let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
     let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
-    assert_eq!(us_line(&r.body, "US-GA")["stateTaxConfigured"], json!(false));
-    assert_eq!(us_line(&r.body, "US-GA")["stateIncomeTax"], json!(0));
+    assert_eq!(us_line(&r.body, "US-OR")["stateTaxConfigured"], json!(false));
+    assert_eq!(us_line(&r.body, "US-OR")["stateIncomeTax"], json!(0));
     let p = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
     assert_eq!(p.status, StatusCode::BAD_REQUEST);
     assert_eq!(
         p.body["message"],
-        json!("Add the state income tax rules for GA under US payroll settings before posting")
+        json!("Add the state income tax rules for OR under US payroll settings before posting")
     );
-    put("GA", ga_rule).await?;
+    put("OR", ga_rule).await?;
     let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
     assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
     assert_eq!(us_line(&r.body, "US-CO")["stateIncomeTax"], json!(69.23));
-    assert_eq!(us_line(&r.body, "US-GA")["stateIncomeTax"], json!(57.02));
-    assert_eq!(us_line(&r.body, "US-GA")["stateTaxConfigured"], json!(true));
+    assert_eq!(us_line(&r.body, "US-OR")["stateIncomeTax"], json!(57.02));
+    assert_eq!(us_line(&r.body, "US-OR")["stateTaxConfigured"], json!(true));
     assert_eq!(us_line(&r.body, "US-TX")["stateIncomeTax"], json!(0));
     assert_eq!(r.body["stateIncomeTaxTotal"], json!(126.25));
-    assert_eq!(us_line(&r.body, "US-CO")["netPay"], json!(1621.62));
+    assert_eq!(us_line(&r.body, "US-CO")["netPay"], json!(1612.82), "less Colorado FAMLI 8.80");
     assert_eq!(us_balance(&app, &admin, "2370").await?, json!(126.25));
 
     let dep = json!({"type": "STATE_INCOME_TAX", "paymentAccountId": cash, "date": "2026-11-15"});
@@ -4435,6 +4730,72 @@ async fn updates_are_for_a_local_administrator_and_need_the_desktop_app() -> Tes
     Ok(())
 }
 
+/// D78: a Windows Store build asks the Microsoft Store (here a stand-in) and installs through it;
+/// a Store build without that (the Mac App Store) only says its store updates it.
+struct FakeStore(Option<&'static str>);
+
+impl api_server::updates::Updater for FakeStore {
+    fn check(&self) -> api_server::updates::UpdateFuture<Option<api_server::updates::UpdateInfo>> {
+        let found = self.0.map(|v| api_server::updates::UpdateInfo { version: v.into(), notes: None, date: None });
+        Box::pin(async move { Ok(found) })
+    }
+
+    fn install(&self) -> api_server::updates::UpdateFuture<api_server::updates::UpdateInfo> {
+        let found = self.0;
+        Box::pin(async move {
+            let v = found.ok_or_else(|| "TallyCheck is up to date.".to_string())?;
+            Ok(api_server::updates::UpdateInfo { version: v.into(), notes: None, date: None })
+        })
+    }
+}
+
+impl App {
+    async fn with_store(updater: Option<FakeStore>) -> Result<App, AppError> {
+        let dir = tempfile::tempdir().map_err(AppError::internal)?;
+        let db = Db::open(&dir.path().join("t.db")).await?;
+        let files = documents::FileStore::new(
+            dir.path().join("files"),
+            documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
+        );
+        let updater = updater.map(|u| std::sync::Arc::new(u) as std::sync::Arc<dyn api_server::updates::Updater>);
+        let state =
+            AppState::new(db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, false, 47800)
+                .with_updater(updater, api_server::updates::UpdateChannel::Store);
+        let router = build_router(state, None);
+        Ok(App { _dir: dir, db, router })
+    }
+}
+
+#[tokio::test]
+async fn store_builds_update_through_the_store() -> TestResult {
+    let app = App::with_store(Some(FakeStore(Some("1.2.0")))).await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let r = app.local(Method::GET, "/api/system/update", &admin, None).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["channel"], json!("store"));
+    assert_eq!(r.body["supported"], json!(true));
+    assert_eq!(r.body["available"]["version"], json!("1.2.0"));
+    let r = app.local(Method::POST, "/api/system/update/install", &admin, None).await?;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.body);
+    assert_eq!(r.body["installing"]["version"], json!("1.2.0"));
+
+    let app = App::with_store(Some(FakeStore(None))).await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let r = app.local(Method::GET, "/api/system/update", &admin, None).await?;
+    assert_eq!(r.body["available"], Value::Null);
+    let r = app.local(Method::POST, "/api/system/update/install", &admin, None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["message"], json!("TallyCheck is up to date."));
+
+    let app = App::with_store(None).await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let r = app.local(Method::GET, "/api/system/update", &admin, None).await?;
+    assert_eq!(r.body["supported"], json!(false));
+    let r = app.local(Method::POST, "/api/system/update/install", &admin, None).await?;
+    assert_eq!(r.body["message"], json!("This copy of TallyCheck is updated by its app store"));
+    Ok(())
+}
+
 // -- D49: password recovery ---------------------------------------------------------------
 
 struct FakeWindows(api_server::local_verify::Verification);
@@ -4477,6 +4838,71 @@ impl App {
             .await?;
         Ok(r.body["accessToken"].is_string())
     }
+}
+
+/// D84: people sign in with their email (or, as before, their username).
+#[tokio::test]
+async fn users_sign_in_with_their_email_or_username() -> TestResult {
+    let app = App::new().await?;
+    let login = |who: &str, password: &str| {
+        let (app, body) = (&app, json!({"username": who, "password": password}));
+        async move {
+            let r = app.call(Method::POST, "/api/auth/login", None, Some(body)).await?;
+            Ok::<bool, Box<dyn std::error::Error>>(r.body["accessToken"].is_string())
+        }
+    };
+
+    // The first administrator with only an email: the username is made from it.
+    let body = json!({"email": "Anna.Perera@Example.com", "password": "first-password"});
+    let r = app.call_from("127.0.0.1:50000", HOST, Method::POST, "/api/auth/first-run", None, Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let token = r.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let key = r.body["recoveryKey"].as_str().ok_or("key")?.to_string();
+    let me = app.call(Method::GET, "/api/auth/me", Some(&token), None).await?;
+    assert_eq!(
+        (me.body["username"].clone(), me.body["email"].clone()),
+        (json!("Anna.Perera"), json!("Anna.Perera@Example.com"))
+    );
+
+    assert!(login("anna.perera@example.com", "first-password").await?, "email, any letter case");
+    assert!(login("Anna.Perera", "first-password").await?, "the username still works");
+    assert!(!login("anna.perera@example.com", "wrong-password").await?);
+
+    // Users made with an email; an email used twice is refused; an email can be changed or removed.
+    let r = app
+        .call(
+            Method::POST,
+            "/api/users",
+            Some(&token),
+            Some(json!({"email": "clerk@example.com", "password": "clerk-password"})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!((r.body["username"].clone(), r.body["email"].clone()), (json!("clerk"), json!("clerk@example.com")));
+    let clerk = id_of(&r.body);
+    let twice = json!({"email": "CLERK@example.com", "password": "other-password"});
+    let r = app.call(Method::POST, "/api/users", Some(&token), Some(twice)).await?;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let bad = json!({"email": "not an email", "password": "other-password"});
+    assert_eq!(app.call(Method::POST, "/api/users", Some(&token), Some(bad)).await?.status, StatusCode::BAD_REQUEST);
+    let none = json!({"password": "other-password"});
+    assert_eq!(app.call(Method::POST, "/api/users", Some(&token), Some(none)).await?.status, StatusCode::BAD_REQUEST);
+    let r = app
+        .call(Method::PATCH, &format!("/api/users/{clerk}"), Some(&token), Some(json!({"email": "books@example.com"})))
+        .await?;
+    assert_eq!(r.body["email"], json!("books@example.com"), "{}", r.body);
+    assert!(login("books@example.com", "clerk-password").await?);
+    assert!(!login("clerk@example.com", "clerk-password").await?, "the old email no longer signs in");
+    let r = app.call(Method::PATCH, &format!("/api/users/{clerk}"), Some(&token), Some(json!({"email": ""}))).await?;
+    assert_eq!(r.body["email"], Value::Null, "{}", r.body);
+    assert!(login("clerk", "clerk-password").await?);
+
+    // The recovery key works with the email too.
+    let reset = json!({"username": "anna.perera@example.com", "recoveryKey": key, "password": "second-password"});
+    let r = app.call(Method::POST, "/api/auth/recovery/key", None, Some(reset)).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(login("anna.perera@example.com", "second-password").await?);
+    Ok(())
 }
 
 #[tokio::test]
@@ -5308,7 +5734,12 @@ async fn a_forgotten_username_is_found_with_the_recovery_key() -> TestResult {
         sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Viewer'"#).fetch_optional(app.db.read()).await?;
     auth::users::create_user(
         &app.db,
-        auth::users::CreateUser { username: "clerk".into(), password: "password123".into(), role_id: role },
+        auth::users::CreateUser {
+            username: "clerk".into(),
+            email: None,
+            password: "password123".into(),
+            role_id: role,
+        },
     )
     .await?;
     let path = "/api/auth/recovery/username/key";
@@ -5317,7 +5748,8 @@ async fn a_forgotten_username_is_found_with_the_recovery_key() -> TestResult {
     let typed = key.to_lowercase().replace('-', " ");
     let found = app.call(Method::POST, path, None, Some(json!({"recoveryKey": typed}))).await?;
     assert_eq!(found.status, StatusCode::OK, "{}", found.body);
-    assert_eq!(found.body, json!({"username": "owner"}), "only the key's own username, nothing else");
+    // D84: the email is a sign-in name too, so it is shown with the username; nothing else is.
+    assert_eq!(found.body, json!({"username": "owner", "email": null}), "only the key's own sign-in names");
 
     // The key is not used up: it still resets the password afterwards.
     let reset = app
@@ -5378,10 +5810,58 @@ async fn the_windows_owner_can_see_the_usernames() -> TestResult {
     assert_eq!(no_peer.status, StatusCode::FORBIDDEN);
     let ok = app.call_from("127.0.0.1:50000", HOST, Method::POST, path, None, None).await?;
     assert_eq!(ok.status, StatusCode::OK, "{}", ok.body);
-    assert_eq!(ok.body, json!({"users": [{"username": "owner", "role": "Admin"}]}));
+    assert_eq!(ok.body, json!({"users": [{"username": "owner", "role": "Admin", "email": null}]}), "D84: emails too");
     let actions: Vec<String> =
         sqlx::query_scalar(r#"SELECT "action" FROM "audit_logs""#).fetch_all(app.db.read()).await?;
     assert!(actions.iter().any(|a| a == "Listed the usernames with Windows sign-in"), "{actions:?}");
+    Ok(())
+}
+
+/// M3 / M4: balances brought in are the opening cash, not cash movements; equipment and a loan
+/// created with their subtypes are investing / financing, never cash.
+#[tokio::test]
+async fn brought_in_balances_open_the_cash_flow() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("admin", "Admin").await?;
+    let accounts = app.account_ids(&admin).await?;
+    let id_of = |code: &str| code_of(&accounts, code);
+    let body = json!({
+        "source": "Quick start", "cutoverDate": "2026-10-31", "dateOrder": "YMD", "acceptDifferences": false,
+        "accounts": [
+            {"key": "Bank: Checking", "accountId": id_of("1000")},
+            {"key": "Asset: Shop Equipment", "code": "1500", "name": "Shop Equipment", "type": "ASSET", "subtype": "fixed_asset"},
+            {"key": "Loan: SBA Term Loan", "code": "2700", "name": "SBA Term Loan", "type": "LIABILITY", "subtype": "long_term_liability"},
+            {"key": "Opening balance equity", "code": "3900", "name": "Opening Balance Equity", "type": "EQUITY"}],
+        "customers": [], "vendors": [],
+        "balances": [
+            {"account": "Bank: Checking", "debit": "48250.00"},
+            {"account": "Asset: Shop Equipment", "debit": "15000.00"},
+            {"account": "Loan: SBA Term Loan", "credit": "20000.00"},
+            {"account": "Opening balance equity", "credit": "43250.00"}],
+        "invoices": [], "bills": []
+    });
+    let saved = app.call(Method::POST, "/api/conversions", Some(&admin), Some(body)).await?;
+    assert!(saved.status.is_success(), "{}", saved.body);
+    let all = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let equipment = all.body.as_array().ok_or("accounts")?.iter().find(|a| a["code"] == "1500").ok_or("1500")?.clone();
+    assert_eq!(equipment["subtype"], json!("fixed_asset"));
+
+    // A sale paid in cash in November.
+    let cash = id_of("1000");
+    let entry = json!({"date": "2026-11-05", "description": "Cash sale", "lines": [
+        {"accountId": cash, "debit": 500, "credit": 0}, {"accountId": id_of("4000"), "debit": 0, "credit": 500}]});
+    let posted = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(entry)).await?;
+    assert!(posted.status.is_success(), "{}", posted.body);
+
+    let cf = app
+        .call(Method::GET, "/api/reports/cash-flow?dateFrom=2026-01-01&dateTo=2026-11-30", Some(&admin), None)
+        .await?;
+    assert_eq!(cf.status, StatusCode::OK, "{}", cf.body);
+    assert_eq!(cf.body["cashAccounts"].as_array().map(|a| a.iter().all(|x| x["code"] != "1500")), Some(true));
+    assert_eq!((cf.body["broughtIn"].clone(), cf.body["openingCash"].clone()), (json!(48250), json!(48250)));
+    assert_eq!(cf.body["investing"]["total"], json!(0), "equipment brought in is not an investment made");
+    assert_eq!(cf.body["financing"]["total"], json!(0), "a loan brought in is not new borrowing");
+    assert_eq!((cf.body["operating"]["total"].clone(), cf.body["closingCash"].clone()), (json!(500), json!(48750)));
     Ok(())
 }
 
@@ -5754,5 +6234,959 @@ async fn estimates_are_priced_like_invoices_and_become_draft_invoices() -> TestR
     ] {
         assert!(text.contains(action), "missing {action}");
     }
+    Ok(())
+}
+
+/// D61: "Make recurring" copies an invoice into a schedule; dates that have come (missed ones
+/// included, each with its own date) become DRAFT invoices once each; pause, resume, change
+/// and stop; visibility and permissions follow invoices.
+#[tokio::test]
+async fn recurring_invoices_make_one_draft_per_date_and_catch_up_missed_dates() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("admin", "Admin").await?;
+    let viewer = app.signed_in("viewer", "Viewer").await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let cust = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": "Lanka Rentals"}))).await?;
+    let today = app_core::time::today_local();
+    let day = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
+    let two_weeks_ago = day(today - chrono::Days::new(14));
+    let inv = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&admin),
+            Some(json!({"customerId": cust.body["id"], "date": two_weeks_ago, "dueDate": day(today - chrono::Days::new(4)),
+                "notes": "Monthly rent", "lines": [{"description": "Office rent", "unitPrice": 50000}]})),
+        )
+        .await?;
+    let inv_id = inv.body["id"].as_str().ok_or("inv")?.to_string();
+
+    let r = app
+        .call(
+            Method::POST,
+            "/api/recurring-invoices",
+            Some(&viewer),
+            Some(json!({"invoiceId": inv_id, "frequency": "WEEKLY", "startDate": two_weeks_ago})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "recurring invoices need the invoices permission");
+    let bad = app
+        .call(
+            Method::POST,
+            "/api/recurring-invoices",
+            Some(&admin),
+            Some(json!({"invoiceId": inv_id, "frequency": "DAILY", "startDate": two_weeks_ago})),
+        )
+        .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    // Weekly from two weeks ago: three dates have come (−14, −7, today), each made once.
+    let made = app
+        .call(
+            Method::POST,
+            "/api/recurring-invoices",
+            Some(&admin),
+            Some(json!({"invoiceId": inv_id, "frequency": "WEEKLY", "startDate": two_weeks_ago})),
+        )
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.body["name"], "Lanka Rentals");
+    assert_eq!(made.body["invoicesMade"], json!(3), "{}", made.body);
+    assert_eq!(made.body["draftsWaiting"], json!(3));
+    assert_eq!(made.body["nextDate"], json!(day(today + chrono::Days::new(7))));
+    let rid = made.body["id"].as_str().ok_or("rid")?.to_string();
+
+    let list = app.call(Method::GET, "/api/invoices?status=DRAFT&limit=100", Some(&admin), None).await?;
+    let drafts = list.body["data"].as_array().ok_or("drafts")?;
+    // The original draft plus three made ones, each dated its own date, due 10 days later as the original.
+    assert_eq!(drafts.len(), 4);
+    for back in [14u64, 7, 0] {
+        let d = day(today - chrono::Days::new(back));
+        let due = day(today - chrono::Days::new(back) + chrono::Days::new(10));
+        let n = drafts.iter().filter(|i| i["date"] == json!(d) && i["notes"] == "Monthly rent").count();
+        let expected = if back == 14 { 2 } else { 1 };
+        assert_eq!(n, expected, "drafts dated {d}");
+        assert!(drafts.iter().any(|i| i["date"] == json!(d) && i["dueDate"] == json!(due)), "due date for {d}");
+    }
+    let waiting = app.call(Method::GET, "/api/recurring-invoices/waiting", Some(&admin), None).await?;
+    assert_eq!(waiting.body["drafts"], json!(3));
+
+    // Running again makes nothing new; nothing reached the ledger.
+    app.call(Method::POST, &format!("/api/recurring-invoices/{rid}/resume"), Some(&admin), None).await?;
+    let list = app.call(Method::GET, "/api/recurring-invoices", Some(&admin), None).await?;
+    assert_eq!(list.body[0]["invoicesMade"], json!(3));
+    let tb = app.call(Method::GET, "/api/ledger/trial-balance", Some(&admin), None).await?;
+    assert!(tb.body.as_array().ok_or("tb")?.iter().all(|r| r["balance"] == json!(0)));
+
+    // Pause, change to monthly ending yesterday (so it ends), resume refuses an ended schedule.
+    let p = app.call(Method::POST, &format!("/api/recurring-invoices/{rid}/pause"), Some(&admin), None).await?;
+    assert_eq!(p.body["status"], "PAUSED");
+    let changed = app
+        .call(
+            Method::PATCH,
+            &format!("/api/recurring-invoices/{rid}"),
+            Some(&admin),
+            Some(json!({"name": "Rent", "frequency": "MONTHLY", "every": 1, "startDate": two_weeks_ago,
+                "endDate": day(today - chrono::Days::new(1))})),
+        )
+        .await?;
+    assert_eq!(changed.body["name"], "Rent", "{}", changed.body);
+    assert_eq!(changed.body["status"], "PAUSED");
+    assert_eq!(changed.body["nextDate"], Value::Null, "no date left before the end date");
+    let bad_end = app
+        .call(
+            Method::PATCH,
+            &format!("/api/recurring-invoices/{rid}"),
+            Some(&admin),
+            Some(json!({"frequency": "MONTHLY", "startDate": two_weeks_ago, "endDate": day(today - chrono::Days::new(30))})),
+        )
+        .await?;
+    assert_nest_error(
+        &bad_end,
+        400,
+        json!("The end date cannot be before the start date"),
+        &format!("/api/recurring-invoices/{rid}"),
+    );
+
+    // Stop it: the invoices it made stay.
+    let del = app.call(Method::DELETE, &format!("/api/recurring-invoices/{rid}"), Some(&admin), None).await?;
+    assert_eq!(del.status, StatusCode::NO_CONTENT);
+    let list = app.call(Method::GET, "/api/invoices?status=DRAFT&limit=100", Some(&admin), None).await?;
+    assert_eq!(list.body["total"], json!(4));
+
+    let log = app.call(Method::GET, "/api/audit-logs", Some(&admin), None).await?;
+    let text = log.body.to_string();
+    for action in [
+        "Made an invoice recurring",
+        "Made 3 recurring invoices for",
+        "Paused a recurring invoice",
+        "Stopped a recurring invoice",
+    ] {
+        assert!(text.contains(action), "missing {action}");
+    }
+    Ok(())
+}
+
+/// D62: automatic backups every N days (1–30), the next due time, a clear "off", and "Choose
+/// folder…" only with the desktop app's folder window.
+#[tokio::test]
+async fn automatic_backups_every_n_days_and_the_folder_window() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().to_string_lossy().to_string();
+    let saved = app
+        .local(
+            Method::PUT,
+            "/api/system/backup/settings",
+            &admin,
+            Some(json!({"enabled": true, "folder": path, "keep": 5, "everyDays": 3})),
+        )
+        .await?;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["everyDays"], json!(3));
+    let st = app.local(Method::GET, "/api/system/backup", &admin, None).await?;
+    assert_eq!(st.body["settings"]["everyDays"], json!(3));
+    assert_eq!(st.body["nextBackupDue"], "now", "never backed up, so one is due");
+    assert_eq!(st.body["canChooseFolder"], json!(false), "no desktop shell in tests");
+    for bad in [json!(0), json!(31), json!(2.5), json!("3")] {
+        let r = app.local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"everyDays": bad}))).await?;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "everyDays {bad}");
+    }
+    let off = app.local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"enabled": false}))).await?;
+    assert_eq!(off.body["enabled"], json!(false));
+    assert_eq!(off.body["everyDays"], json!(3), "turning off keeps the gap");
+    let st = app.local(Method::GET, "/api/system/backup", &admin, None).await?;
+    assert_eq!(st.body["nextBackupDue"], Value::Null);
+
+    let pick = app.local(Method::POST, "/api/system/backup/choose-folder", &admin, Some(json!({}))).await?;
+    assert_nest_error(
+        &pick,
+        400,
+        json!("Choosing a folder works in the TallyCheck desktop app; type the folder instead"),
+        "/api/system/backup/choose-folder",
+    );
+    let accountant = app.signed_in("acc1", "Accountant").await?;
+    let r = app.local(Method::POST, "/api/system/backup/choose-folder", &accountant, Some(json!({}))).await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+/// D63: one company, employees in several states. Example rules for tests (no real rates ship):
+/// NJ 5%, PA 3.07% (taxes 401(k)), CO 4%, UT 5%, VA 6% with residentCredit DIFFERENCE. Biweekly
+/// salaries of $52,000, so gross 2,000.00 each.
+///   US-NJ lives in PA, works in NJ, NJ-PA reciprocity: PA 61.40, NJ nothing; SUTA NJ 3% = 60.00
+///   US-SPLIT lives in CO, works 75% CO / 25% UT: CO 60.00, UT 25.00; SUTA CO 1.7% = 34.00
+///   US-DIFF lives in VA, works in CO: CO 80.00, VA 120.00 - 80.00 = 40.00; SUTA CO = 34.00
+/// State income tax 266.40 (PA to its own account 2375), SUTA 128.00 (NJ 60, CO 68).
+#[tokio::test]
+async fn us_payroll_in_several_states() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let cash = us_company(&app, &admin, json!({})).await?;
+    let pa_payable = app
+        .call(
+            Method::POST,
+            "/api/accounts",
+            Some(&admin),
+            Some(json!({"code": "2375", "name": "PA Income Tax Payable", "type": "LIABILITY"})),
+        )
+        .await?;
+    let pa_payable = id_of(&pa_payable.body);
+    let rule = |rate: f64| json!({"method": "FLAT", "flatRate": rate, "notes": "Example rule for tests"});
+    for (st, body) in [
+        ("NJ", rule(5.0)),
+        ("PA", merged(&rule(3.07), json!({"excludes401k": false}))),
+        ("CO", rule(4.0)),
+        ("UT", rule(5.0)),
+        ("VA", merged(&rule(6.0), json!({"residentCredit": "DIFFERENCE"}))),
+    ] {
+        let r = us_send(&app, Method::PUT, format!("/api/payroll/us/state-taxes/{st}"), &admin, Some(body)).await?;
+        assert_eq!(r.status, StatusCode::OK, "{st}: {}", r.body);
+    }
+    for (st, body) in [
+        (
+            "NJ",
+            json!({"sutaRate": 3, "sutaWageBase": 43300, "withholdingAccountNo": "NJ-1", "unemploymentAccountNo": "NJ-UI-1"}),
+        ),
+        ("PA", json!({"sutaRate": 3.5, "sutaWageBase": 10000, "stateTaxAccountId": pa_payable})),
+        ("CO", json!({"sutaRate": 1.7, "sutaWageBase": 27200})),
+    ] {
+        let r = us_send(&app, Method::PUT, format!("/api/payroll/us/states/{st}"), &admin, Some(body)).await?;
+        assert_eq!(r.status, StatusCode::OK, "{st}: {}", r.body);
+    }
+    let r = app
+        .call(
+            Method::POST,
+            "/api/payroll/us/reciprocity",
+            Some(&admin),
+            Some(json!({"workState": "nj", "residentState": "PA"})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["reciprocity"], json!([{"workState": "NJ", "residentState": "PA"}]));
+    let bad = app
+        .call(
+            Method::POST,
+            "/api/payroll/us/reciprocity",
+            Some(&admin),
+            Some(json!({"workState": "NJ", "residentState": "NJ"})),
+        )
+        .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    let tax = |extra: Value| merged(&salary, extra);
+    let nj =
+        us_employee(&app, &admin, "US-NJ", json!({}), tax(json!({"workState": "NJ", "residentState": "PA"}))).await?;
+    us_employee(
+        &app,
+        &admin,
+        "US-SPLIT",
+        json!({}),
+        tax(json!({"workState": "CO", "otherWorkStates": [{"state": "UT", "percent": 25}]})),
+    )
+    .await?;
+    us_employee(&app, &admin, "US-DIFF", json!({}), tax(json!({"workState": "CO", "residentState": "VA"}))).await?;
+    let bad = us_employee(&app, &admin, "US-BAD", json!({}), Value::Null).await?;
+    let r = app
+        .call(
+            Method::PUT,
+            &format!("/api/payroll/employees/{bad}/us-tax"),
+            Some(&admin),
+            Some(tax(json!({"workState": "CO", "otherWorkStates": [{"state": "UT", "percent": 100}]}))),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "a share of 100% leaves nothing for the work state");
+
+    let saved = app.call(Method::GET, &format!("/api/payroll/employees/{nj}/us-tax"), Some(&admin), None).await?;
+    assert_eq!(saved.body["residentState"], "PA");
+    let p = app
+        .call(
+            Method::POST,
+            "/api/payroll/us/preview",
+            Some(&admin),
+            Some(json!({"employeeId": nj, "payDate": "2026-11-06"})),
+        )
+        .await?;
+    assert_eq!(
+        p.body["stateTaxes"],
+        json!([{"state": "PA", "kind": "RESIDENT", "percent": 100, "wages": 2000, "tax": 61.4}]),
+        "{}",
+        p.body
+    );
+    assert_eq!(p.body["unemploymentState"], "NJ");
+    assert_eq!(p.body["taxes"]["suta"], json!(60));
+
+    let overview = app.call(Method::GET, "/api/payroll/us/states", Some(&admin), None).await?;
+    assert_eq!(overview.body["registrations"].as_array().map(Vec::len), Some(3));
+    assert_eq!(overview.body["statesInUse"], json!(["CO", "NJ", "PA", "UT", "VA"]));
+
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let taxes = |code: &str| us_line(&r.body, code)["stateTaxes"].clone();
+    assert_eq!(
+        taxes("US-NJ"),
+        json!([{"state": "PA", "kind": "RESIDENT", "percent": 100, "wages": 2000, "tax": 61.4}])
+    );
+    assert_eq!(
+        taxes("US-SPLIT"),
+        json!([
+            {"state": "CO", "kind": "WORK", "percent": 75, "wages": 1500, "tax": 60},
+            {"state": "UT", "kind": "WORK", "percent": 25, "wages": 500, "tax": 25}
+        ])
+    );
+    assert_eq!(
+        taxes("US-DIFF"),
+        json!([
+            {"state": "CO", "kind": "WORK", "percent": 100, "wages": 2000, "tax": 80},
+            {"state": "VA", "kind": "RESIDENT", "percent": 0, "wages": 2000, "tax": 40}
+        ])
+    );
+    for (code, st, suta) in [("US-NJ", "NJ", 60), ("US-SPLIT", "CO", 34), ("US-DIFF", "CO", 34)] {
+        let l = us_line(&r.body, code);
+        assert_eq!((&l["sutaState"], &l["suta"]), (&json!(st), &json!(suta)), "{code}");
+    }
+    assert_eq!(r.body["stateIncomeTaxTotal"], json!(266.4));
+    assert_eq!(r.body["sutaTotal"], json!(128));
+    assert_eq!(us_balance(&app, &admin, "2375").await?, json!(61.4), "PA to its own account");
+    assert_eq!(us_balance(&app, &admin, "2370").await?, json!(205));
+    // D68: plus the New Jersey employee's unemployment contribution (0.425% × 2,000 = 8.50).
+    assert_eq!(us_balance(&app, &admin, "2340").await?, json!(136.5));
+    let owed = |run: &Value, kind: &str, st: &str| -> Value {
+        run["taxes"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["type"] == kind && t["state"] == st))
+            .map(|t| t["outstanding"].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(owed(&r.body, "SUTA", "NJ"), json!(68.5));
+    assert_eq!(owed(&r.body, "SUTA", "CO"), json!(68));
+    assert_eq!(owed(&r.body, "STATE_INCOME_TAX", "VA"), json!(40));
+
+    let remit = |body: Value| us_send(&app, Method::POST, format!("{run_url}/remit"), &admin, Some(body));
+    let base = json!({"type": "STATE_INCOME_TAX", "paymentAccountId": cash, "date": "2026-11-15"});
+    let r = remit(merged(&base, json!({"amount": 10}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "an amount needs a state when several are owed");
+    let r = remit(merged(&base, json!({"state": "PA"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2375").await?, json!(0));
+    assert_eq!(owed(&r.body, "STATE_INCOME_TAX", "PA"), json!(0));
+    let r = remit(base.clone()).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "no state and no amount clears every state: {}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2370").await?, json!(0));
+    let mut states: Vec<String> = r.body["remittances"]
+        .as_array()
+        .ok_or("remittances")?
+        .iter()
+        .filter_map(|x| x["state"].as_str().map(str::to_string))
+        .collect();
+    states.sort();
+    assert_eq!(states, vec!["CO", "PA", "UT", "VA"]);
+    let r = remit(json!({"type": "SUTA", "paymentAccountId": cash, "date": "2026-11-15", "state": "NJ"})).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2340").await?, json!(68));
+
+    let w2 = app.call(Method::GET, "/api/payroll/us/reports/w2?year=2026", Some(&admin), None).await?;
+    let row = |code: &str| {
+        w2.body["employees"]
+            .as_array()
+            .and_then(|e| e.iter().find(|e| e["employeeCode"] == code))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(
+        row("US-DIFF")["states"],
+        json!([{"box15": "CO", "box16": 2000, "box17": 80}, {"box15": "VA", "box16": 2000, "box17": 40}])
+    );
+    assert_eq!((&row("US-DIFF")["box15"], &row("US-DIFF")["box17"]), (&json!("CO"), &json!(80)));
+    assert_eq!(row("US-NJ")["states"], json!([{"box15": "PA", "box16": 2000, "box17": 61.4}]));
+    assert_eq!(w2.body["totals"]["box17"], json!(266.4));
+    Ok(())
+}
+
+/// D64: built-in 2026 rules need no company rule; the new certificate fields; a company rule
+/// still overrides a built-in one. Biweekly $52,000 salaries (gross 2,000.00), pay date 2026-11-06.
+///   NC head of household, 0 allowances: (52,000 − 19,125) × 4.09% ÷ 26 = 51.71 → $52 (whole dollars)
+///   IA IA W-4 line 7 $120: (52,000 − 13,000) × 3.8% − 120 = 1,362 ÷ 26 = 52.38
+///   AZ elected 3.5%: 70.00
+///   GA with the company's own 6% flat rule: 120.00 (instead of the built-in 4.99%)
+#[tokio::test]
+async fn us_payroll_built_in_state_rules() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    us_company(&app, &admin, json!({})).await?;
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    let tax = |extra: Value| merged(&salary, extra);
+    let nc = us_employee(
+        &app,
+        &admin,
+        "US-NC",
+        json!({}),
+        tax(json!({"workState": "NC", "stateFilingStatus": "HEAD_OF_HOUSEHOLD"})),
+    )
+    .await?;
+    us_employee(&app, &admin, "US-IA", json!({}), tax(json!({"workState": "IA", "stateAnnualCredit": 120}))).await?;
+    us_employee(&app, &admin, "US-AZ", json!({}), tax(json!({"workState": "AZ", "stateElectedRate": 3.5}))).await?;
+    us_employee(&app, &admin, "US-GA", json!({}), tax(json!({"workState": "GA"}))).await?;
+    let saved = app.call(Method::GET, &format!("/api/payroll/employees/{nc}/us-tax"), Some(&admin), None).await?;
+    assert_eq!(saved.body["stateFilingStatus"], "HEAD_OF_HOUSEHOLD");
+
+    let list = app.call(Method::GET, "/api/payroll/us/state-taxes", Some(&admin), None).await?;
+    let nc_rule = list.body.as_array().and_then(|l| l.iter().find(|s| s["state"] == "NC")).ok_or("NC")?;
+    assert_eq!((&nc_rule["kind"], &nc_rule["rounding"]), (&json!("BUILT_IN"), &json!("DOLLAR")));
+    assert!(nc_rule["source"].as_str().is_some_and(|s| s.contains("NC-30")), "{nc_rule}");
+
+    let r = us_send(
+        &app,
+        Method::PUT,
+        "/api/payroll/us/state-taxes/GA".into(),
+        &admin,
+        Some(json!({"method": "FLAT", "flatRate": 6, "notes": "Example rule for tests"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = us_send(
+        &app,
+        Method::PUT,
+        "/api/payroll/us/state-taxes/AZ".into(),
+        &admin,
+        Some(json!({"method": "EMPLOYEE_RATE"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "EMPLOYEE_RATE is built in only");
+
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "posting needs no company rule for built-in states: {}", r.body);
+    for (code, want) in [("US-NC", json!(52)), ("US-IA", json!(52.38)), ("US-AZ", json!(70)), ("US-GA", json!(120))] {
+        assert_eq!(us_line(&r.body, code)["stateIncomeTax"], want, "{code}");
+    }
+    let list = app.call(Method::GET, "/api/payroll/us/state-taxes", Some(&admin), None).await?;
+    let ga = list.body.as_array().and_then(|l| l.iter().find(|s| s["state"] == "GA")).ok_or("GA")?;
+    assert_eq!((&ga["kind"], &ga["builtInAvailable"]), (&json!("COMPANY"), &json!(true)));
+    Ok(())
+}
+
+/// D65: built-in bracket states through a pay run (biweekly $52,000, gross 2,000.00, pay date
+/// 2026-11-06):
+///   MS single, Form 89-350 $6,000: (52,000 − 2,300 − 6,000 − 10,000) × 4% ÷ 26 = 51.85 → $52
+///   WV one-earner table (married), 2 exemptions: 1,444.10 ÷ 26 = 55.54 → $56
+///   MT head of household: (52,000 − 24,150) × 4.7% ÷ 26 = 50.34 → $50
+///   VA 1 exemption: 2,175.90 a year → $2,176 → 83.69
+#[tokio::test]
+async fn us_payroll_built_in_bracket_states() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    us_company(&app, &admin, json!({})).await?;
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    let tax = |extra: Value| merged(&salary, extra);
+    let ms =
+        us_employee(&app, &admin, "US-MS", json!({}), tax(json!({"workState": "MS", "stateAnnualDeduction": 6000})))
+            .await?;
+    us_employee(
+        &app,
+        &admin,
+        "US-WV",
+        json!({}),
+        tax(json!({"workState": "WV", "stateFilingStatus": "MARRIED", "stateAllowances": 2})),
+    )
+    .await?;
+    us_employee(
+        &app,
+        &admin,
+        "US-MT",
+        json!({}),
+        tax(json!({"workState": "MT", "stateFilingStatus": "HEAD_OF_HOUSEHOLD"})),
+    )
+    .await?;
+    us_employee(&app, &admin, "US-VA", json!({}), tax(json!({"workState": "VA", "stateAllowances": 1}))).await?;
+    let saved = app.call(Method::GET, &format!("/api/payroll/employees/{ms}/us-tax"), Some(&admin), None).await?;
+    assert_eq!(saved.body["stateAnnualDeduction"], json!(6000));
+
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    for (code, want) in [("US-MS", json!(52)), ("US-WV", json!(56)), ("US-MT", json!(50)), ("US-VA", json!(83.69))] {
+        assert_eq!(us_line(&r.body, code)["stateIncomeTax"], want, "{code}");
+    }
+    Ok(())
+}
+
+/// D66: states with their own formulas through a pay run (biweekly $52,000, gross 2,000.00):
+///   NJ rate table E chosen on the NJ-W4: 23.00 + 5.8% × 654 = 60.93
+///   MD Montgomery, single, 2 exemptions: (52,000 − 3,400 − 6,400) × 7.95% ÷ 26 = 129.03
+///   CT code A: (2,110 + 25 add-back) × 0.98 ÷ 26 = 80.47
+///   NY single, 1 allowance: 1,676.90 net → 22.54 + 5.4% × 1,141.90 = 84.20
+#[tokio::test]
+async fn us_payroll_state_formulas() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    us_company(&app, &admin, json!({})).await?;
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    let tax = |extra: Value| merged(&salary, extra);
+    let nj = us_employee(&app, &admin, "US-NJ", json!({}), tax(json!({"workState": "NJ", "stateCode": "e"}))).await?;
+    us_employee(
+        &app,
+        &admin,
+        "US-MD",
+        json!({}),
+        tax(json!({"workState": "MD", "stateAllowances": 2, "stateCode": "MONT"})),
+    )
+    .await?;
+    us_employee(&app, &admin, "US-CT", json!({}), tax(json!({"workState": "CT", "stateCode": "A"}))).await?;
+    us_employee(&app, &admin, "US-NY", json!({}), tax(json!({"workState": "NY", "stateAllowances": 1}))).await?;
+    let saved = app.call(Method::GET, &format!("/api/payroll/employees/{nj}/us-tax"), Some(&admin), None).await?;
+    assert_eq!(saved.body["stateCode"], json!("E"), "codes are kept in capitals");
+    let bad = app
+        .call(
+            Method::PUT,
+            &format!("/api/payroll/employees/{nj}/us-tax"),
+            Some(&admin),
+            Some(tax(json!({"workState": "NJ", "stateCode": "A-1"}))),
+        )
+        .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.body);
+
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    for (code, want) in
+        [("US-NJ", json!(60.93)), ("US-MD", json!(129.03)), ("US-CT", json!(80.47)), ("US-NY", json!(84.2))]
+    {
+        assert_eq!(us_line(&r.body, code)["stateIncomeTax"], want, "{code}");
+    }
+    // The rules list shows the built-in formulas with their sources.
+    let rules = app.call(Method::GET, "/api/payroll/us/state-taxes", Some(&admin), None).await?;
+    let ca = rules.body.as_array().and_then(|a| a.iter().find(|r| r["state"] == "CA")).cloned().unwrap_or_default();
+    assert_eq!(ca["kind"], json!("BUILT_IN"), "{ca}");
+    assert!(ca["source"].as_str().unwrap_or_default().contains("Method B"), "{ca}");
+    Ok(())
+}
+
+/// D67: disability and paid leave contributions through a pay run (biweekly $52,000, gross
+/// 2,000.00):
+///   WA (60 employees): Paid Leave 22.60 = employee 16.14 + employer 6.46; WA Cares 11.60
+///   WA with a WA Cares exemption: Paid Leave only
+///   NJ (employer TDI rate 0.8%): TDI 3.80 + employer 16.00; FLI 4.60
+///   CA: SDI 26.00
+///   NY (disability contributions not collected): Paid Family Leave 8.64
+#[tokio::test]
+async fn us_payroll_leave_programs() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let cash = us_company(&app, &admin, json!({})).await?;
+    let programs = app.call(Method::GET, "/api/payroll/us/leave-programs", Some(&admin), None).await?;
+    assert!(programs.body.as_array().is_some_and(|a| a.iter().any(|p| p["id"] == "WA_PFML")), "{}", programs.body);
+    for (st, body) in [
+        ("WA", json!({"employees": 60})),
+        ("NJ", json!({"leaveOptions": {"NJ_TDI": {"employerRate": 0.8}}})),
+        ("NY", json!({"leaveOptions": {"NY_DBL": {"off": true}}})),
+    ] {
+        let r = us_send(&app, Method::PUT, format!("/api/payroll/us/states/{st}"), &admin, Some(body)).await?;
+        assert_eq!(r.status, StatusCode::OK, "{st}: {}", r.body);
+    }
+    let bad = us_send(
+        &app,
+        Method::PUT,
+        "/api/payroll/us/states/NJ".into(),
+        &admin,
+        Some(json!({"leaveOptions": {"XX": {}}})),
+    )
+    .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.body);
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    let tax = |extra: Value| merged(&salary, extra);
+    for (code, extra) in [
+        ("US-WA", json!({"workState": "WA"})),
+        ("US-WX", json!({"workState": "WA", "leaveExempt": ["wa_cares"]})),
+        ("US-NJ", json!({"workState": "NJ"})),
+        ("US-CA", json!({"workState": "CA"})),
+        ("US-NY", json!({"workState": "NY"})),
+    ] {
+        us_employee(&app, &admin, code, json!({}), tax(extra)).await?;
+    }
+
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let leave = |code: &str| -> Vec<(String, Value, Value)> {
+        us_line(&r.body, code)["leave"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|c| (c["id"].as_str().unwrap_or("").to_string(), c["employee"].clone(), c["employer"].clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let p = |id: &str, ee: Value, er: Value| (id.to_string(), ee, er);
+    assert_eq!(leave("US-WA"), vec![p("WA_CARES", json!(11.6), json!(0)), p("WA_PFML", json!(16.14), json!(6.46))]);
+    assert_eq!(leave("US-WX"), vec![p("WA_PFML", json!(16.14), json!(6.46))]);
+    assert_eq!(
+        leave("US-NJ"),
+        vec![
+            p("NJ_FLI", json!(4.6), json!(0)),
+            p("NJ_TDI", json!(3.8), json!(16)),
+            p("NJ_UI_EE", json!(8.5), json!(0))
+        ]
+    );
+    assert_eq!(leave("US-CA"), vec![p("CA_SDI", json!(26), json!(0))]);
+    assert_eq!(leave("US-NY"), vec![p("NY_PFL", json!(8.64), json!(0))]);
+    // The employee's share comes off net pay.
+    let ca = us_line(&r.body, "US-CA");
+    assert_eq!(ca["leaveEmployee"], json!(26));
+    // Employee 16.14 + 16.14 + 11.60 + 3.80 + 4.60 + 26 + 8.64 = 86.92, plus New Jersey employee UI
+    // 8.50 (D68; owed with NJ unemployment, not on 2380) = 95.42; employer 6.46 + 6.46 + 16.
+    assert_eq!(r.body["leaveEmployeeTotal"], json!(95.42));
+    assert_eq!(r.body["leaveEmployerTotal"], json!(28.92));
+    assert_eq!(us_balance(&app, &admin, "2380").await?, json!(115.84), "added when first needed");
+
+    let remit = |body: Value| us_send(&app, Method::POST, format!("{run_url}/remit"), &admin, Some(body));
+    let base = json!({"type": "STATE_LEAVE", "paymentAccountId": cash, "date": "2026-11-15"});
+    let r = remit(merged(&base, json!({"amount": 5}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "an amount needs the program when several are owed: {}", r.body);
+    let r = remit(merged(&base, json!({"program": "wa_pfml"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2380").await?, json!(70.64));
+    let r = remit(merged(&base, json!({"program": "OR_PL"}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "unknown program: {}", r.body);
+    let r = remit(base.clone()).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "no program and no amount clears every program: {}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2380").await?, json!(0));
+    Ok(())
+}
+
+/// D68: unemployment defaults, extra employer charges and employee contributions (biweekly
+/// $52,000, gross 2,000.00):
+///   CA 3.4% + ETT 0.1% = 3.5% → SUTA 70.00
+///   PA 3.822% → 76.44; employee UC 0.07% → 1.40; PA unemployment owed 77.84
+///   NJ 2.8% → 56.00; employee UI 0.425% → 8.50; NJ unemployment owed 64.50
+#[tokio::test]
+async fn us_payroll_unemployment_defaults_and_employee_ui() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let cash = us_company(&app, &admin, json!({})).await?;
+    let d = app.call(Method::GET, "/api/payroll/us/unemployment-defaults", Some(&admin), None).await?;
+    let ca = d.body.as_array().and_then(|a| a.iter().find(|x| x["state"] == "CA")).cloned().ok_or("CA")?;
+    assert_eq!((&ca["wageBase"], &ca["newEmployerRate"]), (&json!(7000), &json!(3.4)), "{ca}");
+    assert_eq!(ca["surcharges"][0]["rate"], json!(0.1), "{ca}");
+    assert_eq!(d.body.as_array().map(Vec::len), Some(51));
+
+    let regs = [
+        (
+            "CA",
+            json!({"sutaRate": 3.4, "sutaWageBase": 7000, "sutaSurcharges": [{"name": "Employment Training Tax (ETT)", "rate": 0.1}]}),
+        ),
+        ("PA", json!({"sutaRate": 3.822, "sutaWageBase": 10000})),
+        ("NJ", json!({"sutaRate": 2.8, "sutaWageBase": 44800})),
+    ];
+    for (st, body) in regs {
+        let r = us_send(&app, Method::PUT, format!("/api/payroll/us/states/{st}"), &admin, Some(body)).await?;
+        assert_eq!(r.status, StatusCode::OK, "{st}: {}", r.body);
+        if st == "CA" {
+            assert_eq!(r.body["sutaSurcharges"], json!([{"name": "Employment Training Tax (ETT)", "rate": 0.1}]));
+        }
+    }
+    let bad = us_send(
+        &app,
+        Method::PUT,
+        "/api/payroll/us/states/CA".into(),
+        &admin,
+        Some(json!({"sutaRate": 3.4, "sutaSurcharges": [{"name": "X", "rate": 30}]})),
+    )
+    .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.body);
+
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    for (code, st) in [("US-CA", "CA"), ("US-PA", "PA"), ("US-NJ", "NJ")] {
+        us_employee(&app, &admin, code, json!({}), merged(&salary, json!({"workState": st}))).await?;
+    }
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(us_line(&r.body, "US-CA")["suta"], json!(70));
+    assert_eq!(us_line(&r.body, "US-CA")["sutaSurchargeRate"], json!(0.1));
+    assert_eq!(us_line(&r.body, "US-PA")["suta"], json!(76.44));
+    let ee = |code: &str, id: &str| -> Value {
+        us_line(&r.body, code)["leave"]
+            .as_array()
+            .and_then(|a| a.iter().find(|c| c["id"] == id))
+            .map(|c| c["employee"].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(ee("US-PA", "PA_UC_EE"), json!(1.4));
+    assert_eq!(ee("US-NJ", "NJ_UI_EE"), json!(8.5));
+    let owed = |run: &Value, kind: &str, st: &str| -> Value {
+        run["taxes"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["type"] == kind && t["state"] == st))
+            .map(|t| t["outstanding"].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(owed(&r.body, "SUTA", "PA"), json!(77.84));
+    assert_eq!(owed(&r.body, "SUTA", "NJ"), json!(64.5));
+    assert_eq!(owed(&r.body, "SUTA", "CA"), json!(70));
+    // Employee UI is not a leave-program payable.
+    assert_eq!(owed(&r.body, "STATE_LEAVE", "NJ_UI_EE"), Value::Null);
+    let r = us_send(
+        &app,
+        Method::POST,
+        format!("{run_url}/remit"),
+        &admin,
+        Some(json!({"type": "SUTA", "paymentAccountId": cash, "date": "2026-11-15", "state": "PA"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(owed(&r.body, "SUTA", "PA"), json!(0));
+    Ok(())
+}
+
+/// D69: local taxes through a pay run (biweekly $52,000, gross 2,000.00, pay date 2026-11-06):
+///   NYC resident, single, 1 allowance: 2,000 − 192.30 − 38.50 = 1,769.20 → 30.12 + 807.20 × 4.15% = 63.62
+///   Columbus (company-entered 2.5% for nonresidents working there): 50.00
+///   Greenwood Village OPT (first pay date of the month): 2.00 + employer 2.00
+#[tokio::test]
+async fn us_payroll_local_taxes() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let cash = us_company(&app, &admin, json!({})).await?;
+    let all = app.call(Method::GET, "/api/payroll/us/localities", Some(&admin), None).await?;
+    let catalog = all.body["catalog"].as_array().ok_or("catalog")?.clone();
+    let built = |code: &str| catalog.iter().find(|l| l["code"] == code).cloned().ok_or("built-in");
+    let put = |code: &str, body: Value| {
+        us_send(&app, Method::PUT, format!("/api/payroll/us/localities/{code}"), &admin, Some(body))
+    };
+    // A built-in locality is added as it is (rates come back in ppm from the catalog, so only the
+    // formula and names are sent).
+    let nyc = built("NYC")?;
+    let r = put("NYC", json!({"name": nyc["name"], "state": "NY", "method": "FORMULA", "formula": "NYC-2026", "source": nyc["source"]})).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let gv = built("GV-OPT")?;
+    let r = put("GV-OPT", json!({"name": gv["name"], "state": "CO", "method": "MONTHLY_FLAT", "flatEmployee": 2, "flatEmployer": 2, "monthlyThreshold": 250})).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = put(
+        "oh-columbus",
+        json!({"name": "Columbus", "state": "OH", "method": "PERCENT", "residentRate": 2.5, "nonresidentRate": 2.5}),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["code"], json!("OH-COLUMBUS"));
+    let bad = put("MINE", json!({"name": "Mine", "state": "OH", "method": "FORMULA", "formula": "MY-OWN"})).await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "only built-in formulas: {}", bad.body);
+
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    let staff = [
+        ("US-NYC", json!({"workState": "NY", "localTaxes": [{"code": "nyc", "resident": true, "allowances": 1}]})),
+        ("US-COL", json!({"workState": "OH", "localTaxes": [{"code": "OH-COLUMBUS", "resident": false}]})),
+        ("US-GV", json!({"workState": "CO", "localTaxes": [{"code": "GV-OPT"}]})),
+    ];
+    for (code, extra) in staff {
+        us_employee(&app, &admin, code, json!({}), merged(&salary, extra)).await?;
+    }
+    let bad = put("NYC", json!({"name": "x", "state": "NY", "method": "PERCENT"})).await?;
+    assert_eq!(bad.status, StatusCode::OK, "{}", bad.body);
+    // Put New York City back as the built-in formula.
+    put("NYC", json!({"name": "New York City", "state": "NY", "method": "FORMULA", "formula": "NYC-2026"})).await?;
+    let gone = us_send(&app, Method::DELETE, "/api/payroll/us/localities/NYC".into(), &admin, None).await?;
+    assert_eq!(gone.status, StatusCode::BAD_REQUEST, "in use: {}", gone.body);
+
+    let body = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let local = |code: &str| -> (Value, Value) {
+        let l = us_line(&r.body, code);
+        (l["localEmployee"].clone(), l["localEmployer"].clone())
+    };
+    assert_eq!(local("US-NYC"), (json!(63.62), json!(0)));
+    assert_eq!(local("US-COL"), (json!(50), json!(0)));
+    assert_eq!(local("US-GV"), (json!(2), json!(2)));
+    assert_eq!(r.body["localEmployeeTotal"], json!(115.62));
+    assert_eq!(us_balance(&app, &admin, "2390").await?, json!(117.62), "added when first needed");
+
+    let remit = |body: Value| us_send(&app, Method::POST, format!("{run_url}/remit"), &admin, Some(body));
+    let base = json!({"type": "LOCAL_TAX", "paymentAccountId": cash, "date": "2026-11-15"});
+    let r = remit(merged(&base, json!({"amount": 5}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "several localities owed: {}", r.body);
+    let r = remit(merged(&base, json!({"locality": "nyc"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2390").await?, json!(54));
+    let r = remit(base.clone()).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(us_balance(&app, &admin, "2390").await?, json!(0));
+    Ok(())
+}
+
+/// D70: state forms from a posted run (biweekly $52,000, gross 2,000.00, period 2–15 November,
+/// paid 20 November 2026):
+///   CA: unemployment 3.4% + ETT 0.1% = 70.00 on 2,000 taxable; SDI 26.00 (W-2 box 14)
+///   NJ: unemployment 56.00 + employee UI 8.50; TDI 3.80 + employer 10.00, FLI 4.60
+///   OH: Columbus 2.5% = 50.00 (W-2 boxes 18-20)
+#[tokio::test]
+async fn us_payroll_state_forms() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    us_company(&app, &admin, json!({})).await?;
+    for (st, body) in [
+        (
+            "CA",
+            json!({"sutaRate": 3.4, "sutaWageBase": 7000, "withholdingAccountNo": "CA-123", "sutaSurcharges": [{"name": "ETT", "rate": 0.1}]}),
+        ),
+        ("NJ", json!({"sutaRate": 2.8, "sutaWageBase": 44800, "unemploymentAccountNo": "NJ-9"})),
+        ("OH", json!({"sutaRate": 2.7, "sutaWageBase": 9000})),
+    ] {
+        let r = us_send(&app, Method::PUT, format!("/api/payroll/us/states/{st}"), &admin, Some(body)).await?;
+        assert_eq!(r.status, StatusCode::OK, "{st}: {}", r.body);
+    }
+    let r = us_send(
+        &app,
+        Method::PUT,
+        "/api/payroll/us/localities/OH-COLUMBUS".into(),
+        &admin,
+        Some(json!({"name": "Columbus (OH) municipal income tax", "state": "OH", "method": "PERCENT", "residentRate": 2.5, "nonresidentRate": 2.5})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let salary = json!({"payType": "SALARY", "annualSalary": 52000});
+    for (code, extra) in [
+        ("US-CA", json!({"workState": "CA"})),
+        ("US-NJ", json!({"workState": "NJ"})),
+        ("US-OH", json!({"workState": "OH", "localTaxes": [{"code": "OH-COLUMBUS"}]})),
+    ] {
+        us_employee(&app, &admin, code, json!({}), merged(&salary, extra)).await?;
+    }
+    let body = json!({"periodStart": "2026-11-02", "periodEnd": "2026-11-15", "payDate": "2026-11-20"});
+    let r = app.call(Method::POST, "/api/payroll/us/runs", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("/api/payroll/us/runs/{}", id_of(&r.body));
+    let posted = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
+    assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
+    let ca_tax = us_line(&posted.body, "US-CA")["stateIncomeTax"].clone();
+
+    let q = |st: &str| {
+        us_send(
+            &app,
+            Method::GET,
+            format!("/api/payroll/us/reports/state?state={st}&year=2026&quarter=4"),
+            &admin,
+            None,
+        )
+    };
+    let ca = q("CA").await?;
+    assert_eq!(ca.status, StatusCode::OK, "{}", ca.body);
+    assert_eq!(ca.body["accountNumbers"]["withholdingAccountNo"], json!("CA-123"));
+    assert_eq!(ca.body["withholding"]["withheld"], ca_tax);
+    assert_eq!(ca.body["withholding"]["months"][1]["withheld"], ca_tax, "November");
+    assert_eq!(ca.body["withholding"]["employees"], json!(1));
+    let u = &ca.body["unemployment"];
+    assert_eq!((&u["grossWages"], &u["taxableWages"], &u["excessWages"]), (&json!(2000), &json!(2000), &json!(0)));
+    assert_eq!(u["employerContributions"], json!(70));
+    assert_eq!(u["ratesUsed"], json!([{"rate": 3.4, "surcharges": 0.1}]));
+    let on12: Vec<i64> = u["employeesOnThe12th"]
+        .as_array()
+        .ok_or("12th")?
+        .iter()
+        .map(|x| x["employees"].as_i64().unwrap_or(-1))
+        .collect();
+    assert_eq!(on12, vec![0, 1, 0], "only the November period includes the 12th");
+    assert_eq!(ca.body["leave"][0]["employee"], json!(26));
+
+    let nj = q("NJ").await?;
+    assert_eq!(nj.body["accountNumbers"]["unemploymentAccountNo"], json!("NJ-9"));
+    assert_eq!(nj.body["unemployment"]["employerContributions"], json!(56));
+    assert_eq!(nj.body["unemployment"]["employeeContributions"], json!(8.5));
+    let leave: Vec<(String, Value, Value)> = nj.body["leave"]
+        .as_array()
+        .ok_or("leave")?
+        .iter()
+        .map(|x| (x["id"].as_str().unwrap_or("").to_string(), x["employee"].clone(), x["employer"].clone()))
+        .collect();
+    assert_eq!(leave, vec![("NJ_FLI".into(), json!(4.6), json!(0)), ("NJ_TDI".into(), json!(3.8), json!(10))]);
+    let oh = q("OH").await?;
+    assert_eq!(oh.body["local"][0]["employee"], json!(50));
+    let bad = q("XX").await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    let annual =
+        app.call(Method::GET, "/api/payroll/us/reports/state-annual?state=CA&year=2026", Some(&admin), None).await?;
+    assert_eq!(annual.status, StatusCode::OK, "{}", annual.body);
+    assert_eq!(annual.body["totals"]["withheld"], ca_tax);
+    assert_eq!(annual.body["quarters"][3]["unemploymentContributions"], json!(70));
+    assert_eq!(annual.body["w2"]["forms"], json!(1));
+    assert_eq!(annual.body["balanced"], json!(true));
+
+    let w2 = app.call(Method::GET, "/api/payroll/us/reports/w2?year=2026", Some(&admin), None).await?;
+    let row = |code: &str| {
+        w2.body["employees"]
+            .as_array()
+            .and_then(|a| a.iter().find(|e| e["employeeCode"] == code))
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(row("US-CA")["box14"], json!([{"label": "California SDI", "amount": 26}]));
+    assert_eq!(
+        row("US-OH")["locals"],
+        json!([{"code": "OH-COLUMBUS", "state": "OH", "box18": 2000, "box19": 50, "box20": "Columbus (OH) municipal income tax"}])
+    );
+    Ok(())
+}
+
+/// D75: switching automatic backups on makes the first copy at once (and says where), so "on" is
+/// never shown while no backup exists; without a backup password it says why instead.
+#[tokio::test]
+async fn switching_backups_on_makes_the_first_copy() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().to_string_lossy().to_string();
+
+    let no_password = app
+        .local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"enabled": true, "folder": path})))
+        .await?;
+    assert_eq!(no_password.status, StatusCode::OK, "{}", no_password.body);
+    assert!(
+        no_password.body["firstBackupError"].as_str().is_some_and(|m| m.contains("password")),
+        "{}",
+        no_password.body
+    );
+    app.local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"enabled": false}))).await?;
+
+    let set = app
+        .local(Method::POST, "/api/system/backup/password", &admin, Some(json!({"password": "backup-secret-1"})))
+        .await?;
+    assert_eq!(set.status, StatusCode::NO_CONTENT, "{}", set.body);
+    let on = app.local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"enabled": true}))).await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    let file = on.body["firstBackup"]["file"].as_str().unwrap_or_default().to_string();
+    assert!(!file.is_empty() && std::path::Path::new(&file).exists(), "{}", on.body);
+    let st = app.local(Method::GET, "/api/system/backup", &admin, None).await?;
+    assert!(st.body["status"]["lastSuccessAt"].is_string(), "{}", st.body);
+    assert_ne!(st.body["nextBackupDue"], "now", "the copy just made counts");
+
+    // Saving again while on does not make another copy.
+    let again = app.local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"keep": 7}))).await?;
+    assert!(again.body.get("firstBackup").is_none(), "{}", again.body);
     Ok(())
 }

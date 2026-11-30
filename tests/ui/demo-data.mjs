@@ -99,7 +99,7 @@ const HELPERS = `
     window.__set(sel, o.value);
   };
   window.__q = (s, n = 0) => { const el = document.querySelectorAll(s)[n]; if (!el) throw new Error('nothing matches ' + s + ' [' + n + ']'); return el; };
-  window.confirm = () => true; window.alert = (m) => { window.__alerts = [...(window.__alerts || []), String(m)]; };
+  window.confirm = () => true; window.__tcAutoConfirm = true; window.alert = (m) => { window.__alerts = [...(window.__alerts || []), String(m)]; };
   true;`;
 async function go(path) {
   await send('Page.navigate', { url: BASE + path });
@@ -336,7 +336,8 @@ try {
     await send('Page.navigate', { url: BASE + '/login' });
     await waitFor(`location.pathname === '/setup' && document.querySelectorAll('input[type=password]').length === 2`, 'first-run form');
     await evaluate(HELPERS);
-    await set('input[type=text]', ADMIN.username);
+    // D84: the first administrator signs up with an email; the username is made from it.
+    await set('input[type=email]', `${ADMIN.username}@example.com`);
     await set('input[type=password]', ADMIN.password, 0);
     await set('input[type=password]', ADMIN.password, 1);
     await evaluate(`document.querySelector('button[type=submit]').click()`);
@@ -368,6 +369,9 @@ try {
     await next();
     await page('How do customers pay'); await set('textarea[aria-label="How customers pay you"]', COMPANY.payment); await next();
     await page('bottom of your invoices'); await set('input[aria-label="Footer note"]', COMPANY.footer); await next();
+    // D73: backups and opening balances are set up in their own phases.
+    await page('Keep your books safe'); await clickText('Skip');
+    await page('already have a business'); await clickText('Skip');
     await page('check your details');
     await shot('01-company-review');
     await clickText('Finish');
@@ -744,7 +748,7 @@ try {
     for (const e of EMPLOYEES) {
       await go('/employees');
       await clickText('+ New Employee');
-      await set('input[placeholder="e.g. CEN-042"]', e.id);
+      await set('input[placeholder="e.g. E-042"]', e.id);
       await set('input[placeholder="Full name"]', e.name);
       await set('input[placeholder="Job title"]', e.title);
       await set('input[placeholder="Department"]', e.dept);
@@ -833,7 +837,7 @@ try {
       const entries = (await api('GET', '/api/ledger/entries')).body;
       const bal = (code) => entries.filter((e) => e.date <= qEnd).flatMap((e) => e.lines).filter((l) => l.account?.code === code)
         .reduce((t, l) => t + Math.round(Number(l.debit) * 100) - Math.round(Number(l.credit) * 100), 0);
-      const payable = -bal('2300');  // VAT charged on sales, not yet settled
+      const payable = -bal('2400');  // VAT charged on sales, not yet settled
       const reclaim = bal('1400');   // VAT paid on purchases, not yet set off
       await go('/ledger');
       await clickText('+ New Journal Entry');
@@ -842,7 +846,7 @@ try {
       await set('input[placeholder^="Description"]', `VAT return ${label} – paid to Inland Revenue`);
       await set('input[placeholder^="Reference"]', `VAT-${qEnd.slice(0, 7)}`);
       await clickText('+ Add line'); await sleep(150);
-      const rows = [['2300', payable, 0, 'Output VAT for the quarter'], ['1400', 0, reclaim, 'Input VAT set off'], ['1010', 0, payable - reclaim, 'Paid by bank transfer']];
+      const rows = [['2400', payable, 0, 'Output VAT for the quarter'], ['1400', 0, reclaim, 'Input VAT set off'], ['1010', 0, payable - reclaim, 'Paid by bank transfer']];
       for (let i = 0; i < rows.length; i++) {
         const [code, dr, cr, note] = rows[i];
         await choose(`select[aria-label="Account for line ${i + 1}"]`, code + ' ');

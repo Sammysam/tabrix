@@ -12,6 +12,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { moneyIn } from '../lib/money';
 import { useTaxCodes } from '../lib/taxes';
 import TxnLink from '../components/TxnLink';
+import { useNavigate } from 'react-router-dom';
+import RecurringScheduleForm from '../components/RecurringScheduleForm';
+import { nextAfter, type Schedule } from '../lib/recurring';
+import { toast } from '../lib/toast';
+import { fmtDate } from '../lib/region';
+import { askConfirm } from '../lib/confirm';
+import Dialog from '../components/desktop/Dialog';
 
 interface Invoice {
   id: string;
@@ -49,6 +56,13 @@ export default function Invoices() {
   const [editDraft, setEditDraft] = useState<any | null>(null);
   const [error, setError] = useState('');
   const [settings, setSettings] = useState<InvoiceSettings>({});
+  // D61: the invoice being made recurring, and drafts made by recurring schedules still to post.
+  const [recurringFrom, setRecurringFrom] = useState<Invoice | null>(null);
+  const [waiting, setWaiting] = useState(0);
+  const navigate = useNavigate();
+  // D75: an invoice refused for short stock, and the product it was refused for.
+  const [stockProblem, setStockProblem] = useState<{ invoiceId: string; item: string; message: string } | null>(null);
+  const [fixing, setFixing] = useState(false);
 
   // List filters — all optional, combined with AND by the API.
   const [filters, setFilters] = useState(emptyFilters);
@@ -82,6 +96,7 @@ export default function Invoices() {
         setRows(r.data.data);
         setTotal(r.data.total);
         setTotalPages(r.data.totalPages);
+        api.get('/recurring-invoices/waiting').then((w) => setWaiting(w.data.drafts)).catch(() => setWaiting(0));
       });
 
   useEffect(() => { load(); }, [page]);
@@ -135,18 +150,18 @@ export default function Invoices() {
       setShowSignatory(false);
       setShowForm(true);
     } catch (err: any) {
-      alert(errMsg(err, 'Failed to load invoice'));
+      toast(errMsg(err, 'Failed to load invoice'), 'error');
     }
   };
 
   /** Drafts only — the API refuses anything that has reached the ledger. */
   const remove = async (r: Invoice) => {
-    if (!window.confirm(`Delete draft ${r.invoiceNumber}? This cannot be undone.`)) return;
+    if (!(await askConfirm(`Delete draft ${r.invoiceNumber}? This cannot be undone.`))) return;
     try {
       await api.delete(`/invoices/${r.id}`);
       load();
     } catch (err: any) {
-      alert(errMsg(err, 'Failed to delete invoice'));
+      toast(errMsg(err, 'Failed to delete invoice'), 'error');
     }
   };
 
@@ -155,9 +170,9 @@ export default function Invoices() {
       const { data } = await api.post(`/invoices/${id}/duplicate`);
       setPage(1);
       await load(1);
-      alert(`Copied to draft ${data.invoiceNumber}`);
+      toast(`Copied to draft ${data.invoiceNumber}`);
     } catch (err: any) {
-      alert(errMsg(err, 'Failed to duplicate invoice'));
+      toast(errMsg(err, 'Failed to duplicate invoice'), 'error');
     }
   };
 
@@ -177,18 +192,59 @@ export default function Invoices() {
       status === 'VOID'  ? `Void ${r.invoiceNumber}? Its ledger entry is reversed.`
       : status === 'DRAFT' ? `Return ${r.invoiceNumber} to draft? Its ledger entry is reversed so you can edit it.`
       : `Post ${r.invoiceNumber}? This writes it to the ledger.`;
-    if (!window.confirm(warn)) return;
+    if (!(await askConfirm(warn))) return;
     try {
       await api.patch(`/invoices/${r.id}/status`, { status });
+      toast(status === 'POSTED' ? `${r.invoiceNumber} posted to the books` : status === 'VOID' ? `${r.invoiceNumber} voided` : `${r.invoiceNumber} is a draft again`);
       load();
     } catch (err: any) {
-      alert(errMsg(err, 'Failed to change status'));
+      toast(errMsg(err, 'Failed to change status'), 'error');
     }
   };
 
+  const makeRecurring = async (s: Schedule) => {
+    if (!recurringFrom) return;
+    const { data } = await api.post('/recurring-invoices', { invoiceId: recurringFrom.id, ...s, endDate: s.endDate || undefined });
+    setRecurringFrom(null);
+    toast(data.invoicesMade > 0
+      ? `${data.name} is recurring — ${data.invoicesMade} draft invoice(s) made for dates that have come`
+      : `${data.name} is recurring — first invoice ${fmtDate(data.nextDate)}`);
+    load();
+  };
+
   const action = async (id: string, ep: string) => {
-    try { await api.post(`/invoices/${id}/${ep}`); load(); }
-    catch (err: any) { alert(errMsg(err, 'Action failed')); }
+    try {
+      await api.post(`/invoices/${id}/${ep}`);
+      toast(ep === 'post' ? 'Invoice posted to the books' : ep === 'void' ? 'Invoice voided' : 'Done');
+      load();
+    }
+    catch (err: any) {
+      const message = errMsg(err, 'Action failed');
+      // D75: a stock refusal gets the app's own box, with a one-click way out.
+      const short = ep === 'post' ? /^Not enough stock of (.+?): /.exec(message) : null;
+      if (short) setStockProblem({ invoiceId: id, item: short[1], message });
+      else toast(message, 'error');
+    }
+  };
+
+  /** D75: stops counting the product the post was refused for, then posts again. */
+  const stopCounting = async () => {
+    if (!stockProblem) return;
+    setFixing(true);
+    try {
+      const { data: list } = await api.get('/items');
+      const item = (list as { id: string; name: string; type: string }[]).find((i) => i.name === stockProblem.item && i.type === 'INVENTORY');
+      if (!item) throw new Error(`Could not find ${stockProblem.item} under Products & Services`);
+      await api.patch(`/items/${item.id}`, { type: 'NON_INVENTORY' });
+      await api.post(`/invoices/${stockProblem.invoiceId}/post`);
+      toast(`${stockProblem.item} is no longer counted. Invoice posted to the books`);
+      setStockProblem(null);
+      load();
+    } catch (err) {
+      setStockProblem((p) => (p ? { ...p, message: errMsg(err, err instanceof Error ? err.message : 'Could not change the product') } : p));
+    } finally {
+      setFixing(false);
+    }
   };
 
   const downloadPdf = async (id: string) => {
@@ -196,7 +252,7 @@ export default function Invoices() {
       const { data } = await api.get(`/invoices/${id}`);
       openInvoicePdf(data, settings);
     } catch (err: any) {
-      alert(errMsg(err, 'Failed to load invoice'));
+      toast(errMsg(err, 'Failed to load invoice'), 'error');
     }
   };
 
@@ -209,7 +265,7 @@ export default function Invoices() {
       previewInvoice(data, settings, tab);
     } catch (err: any) {
       tab?.close();
-      alert(errMsg(err, 'Failed to load invoice'));
+      toast(errMsg(err, 'Failed to load invoice'), 'error');
     }
   };
 
@@ -220,7 +276,7 @@ export default function Invoices() {
       printInvoice(data, settings, tab);
     } catch (err: any) {
       tab?.close();
-      alert(errMsg(err, 'Failed to load invoice'));
+      toast(errMsg(err, 'Failed to load invoice'), 'error');
     }
   };
 
@@ -240,7 +296,7 @@ export default function Invoices() {
       await api.patch(`/invoices/${r.id}`, { poNumber: next });
       load();
     } catch (err: any) {
-      alert(errMsg(err, 'Failed to update PO No'));
+      toast(errMsg(err, 'Failed to update PO No'), 'error');
     }
   };
 
@@ -267,6 +323,17 @@ export default function Invoices() {
 
   return (
     <div>
+      {stockProblem && (
+        <Dialog title="Not enough stock to post this invoice" width={520} onClose={() => !fixing && setStockProblem(null)}
+          buttons={<>
+            <button className="btn btn-primary" disabled={fixing} onClick={stopCounting}>{fixing ? 'Posting…' : 'Stop counting it and post'}</button>
+            <button className="btn btn-secondary" disabled={fixing} onClick={() => navigate('/items')}>Open Products &amp; Services</button>
+            <button className="btn btn-secondary" disabled={fixing} onClick={() => setStockProblem(null)}>Close</button>
+          </>}>
+          <p className="text-sm text-gray-800">{stockProblem.message}</p>
+          <p className="text-sm text-gray-600 mt-3">TallyCheck is counting how many <strong>{stockProblem.item}</strong> you have, and the count is lower than this invoice. If you don’t need TallyCheck to count it (for example you make it yourself), stop counting it and the invoice is posted. If you do, record the bill that brought it in, or adjust the stock, then post again.</p>
+        </Dialog>
+      )}
       <PageHeader
         title={showForm ? (editDraft ? `Edit ${editDraft.invoiceNumber}` : 'New Invoice') : 'Invoices'}
         action={
@@ -288,6 +355,29 @@ export default function Invoices() {
       />
 
       {error && <div className="mb-4 px-4 py-2.5 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg">{error}</div>}
+
+      {!showForm && waiting > 0 && (
+        <div className="mb-3 px-4 py-2.5 bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg flex items-center gap-3">
+          <span>{waiting} invoice{waiting === 1 ? '' : 's'} made by recurring schedules {waiting === 1 ? 'is' : 'are'} waiting as draft{waiting === 1 ? '' : 's'} — check and post {waiting === 1 ? 'it' : 'them'}.</span>
+          <button className="btn-link" onClick={() => setFilters({ ...emptyFilters, status: 'DRAFT' })}>Show drafts</button>
+          <button className="btn-link" onClick={() => navigate('/recurring-invoices')}>Recurring invoices</button>
+        </div>
+      )}
+
+      {!showForm && recurringFrom && (
+        <RecurringScheduleForm
+          key={recurringFrom.id}
+          title={`Make ${recurringFrom.invoiceNumber} recurring`}
+          note="The invoice is copied as it is now (customer, lines, prices, tax). Later changes to it don't change the schedule."
+          submitLabel="Make recurring"
+          initial={{
+            name: recurringFrom.customer?.name || recurringFrom.billToName || recurringFrom.invoiceNumber,
+            frequency: 'MONTHLY', every: 1, startDate: nextAfter(recurringFrom.date, 'MONTHLY'), endDate: '',
+          }}
+          onSubmit={makeRecurring}
+          onCancel={() => setRecurringFrom(null)}
+        />
+      )}
 
       {!showForm && !hasPermission('invoices:all') && (
         <p className="mb-3 text-xs text-gray-500">Showing only the invoices you created.</p>
@@ -413,7 +503,7 @@ export default function Invoices() {
             }},
             { header: 'Customer', accessor: (r) => r.customer?.name || r.billToName || '—' },
             { header: 'Date',     accessor: 'date' },
-            { header: 'Due',      accessor: (r) => r.dueDate ?? '—' },
+            { header: 'Due',      accessor: (r) => (r.dueDate ? fmtDate(r.dueDate) : '—') },
             { header: 'Amount',   accessor: (r) => moneyIn(Number(r.totalAmount), r.currency) },
             { header: 'Paid',     accessor: (r) => (Number(r.amountPaid ?? 0) > 0 ? moneyIn(Number(r.amountPaid), r.currency) : '—') },
             { header: 'Balance',  accessor: (r) => (r.status === 'VOID' ? '—' : moneyIn(balanceOf(r), r.currency)) },
@@ -438,7 +528,9 @@ export default function Invoices() {
                 { label: 'Print',    onSelect: () => printPdf(r.id) },
                 { label: 'Download', onSelect: () => downloadPdf(r.id) },
                 { label: 'Copy',     onSelect: () => duplicate(r.id) },
+                ...(r.status !== 'VOID' ? [{ label: 'Make recurring', onSelect: () => { setRecurringFrom(r); window.scrollTo(0, 0); } }] : []),
                 ...(r.status === 'DRAFT'  ? [{ label: 'Post',   onSelect: () => action(r.id, 'post') }] : []),
+                ...(r.status === 'POSTED' ? [{ label: 'Receive payment', onSelect: () => navigate(`/payments?invoice=${r.id}`) }] : []),
                 ...(r.status === 'POSTED' ? [{ label: 'Void',   onSelect: () => action(r.id, 'void'), danger: true }] : []),
                 ...(r.status === 'DRAFT' && user?.role === 'Admin' ? [{ label: 'Delete', onSelect: () => remove(r), danger: true }] : []),
               ]} />

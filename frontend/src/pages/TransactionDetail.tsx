@@ -6,6 +6,7 @@ import StatusBadge from '../components/StatusBadge';
 import Dialog from '../components/desktop/Dialog';
 import { money, moneyIn } from '../lib/money';
 import { fmtDate } from '../lib/region';
+import { useAuth } from '../contexts/AuthContext';
 
 /**
  * D35: one transaction in full — the journal entry with every line, and the document behind it
@@ -154,6 +155,17 @@ function DocSummary({ entry, doc }: { entry: Entry; doc: Doc }) {
 }
 
 export default function TransactionDetail() {
+  const { hasPermission } = useAuth();
+  const canPost = hasPermission('ledger:post');
+  // N2: the document's screen is offered only to someone with the right to open it.
+  const canOpen = (path: string) => {
+    const need: Record<string, string> = {
+      '/invoices': 'invoices', '/bills': 'bills', '/expenses': 'expenses', '/payments': 'payments',
+      '/credit-notes': 'invoices', '/debit-notes': 'bills', '/payroll': 'payroll', '/items': 'ledger',
+    };
+    const key = Object.keys(need).find((k) => path === k || path.startsWith(`${k}/`));
+    return !key || hasPermission(need[key]);
+  };
   const { id } = useParams();
   const navigate = useNavigate();
   const [entry, setEntry] = useState<Entry | null>(null);
@@ -201,7 +213,7 @@ export default function TransactionDetail() {
         action={
           <div className="flex gap-2 no-print">
             {/* Entries a document posted are undone from that document (D18). */}
-            {entry && !entry.sourceType && !entry.reversalOfId && entry.status === 'POSTED' && (
+            {canPost && entry && !entry.sourceType && !entry.reversalOfId && entry.status === 'POSTED' && (
               <button onClick={() => setReversing(true)} className="btn btn-secondary">Reverse this entry</button>
             )}
             <button onClick={() => navigate(-1)} className="btn btn-secondary">Back</button>
@@ -218,7 +230,7 @@ export default function TransactionDetail() {
               {entry.reversalOfId && (
                 <Link className="btn-link text-xs" to={`/ledger/entries/${entry.reversalOfId}`}>Reverses an earlier entry →</Link>
               )}
-              {kind && <Link className="btn-link text-xs ml-auto no-print" to={payrollRun ? `/payroll/${payrollRun}` : usPayrollRun ? `/payroll/us/${usPayrollRun}` : kind.list}>Open {kind.label.toLowerCase()} screen →</Link>}
+              {kind && canOpen(payrollRun || usPayrollRun ? '/payroll' : kind.list) && <Link className="btn-link text-xs ml-auto no-print" to={payrollRun ? `/payroll/${payrollRun}` : usPayrollRun ? `/payroll/us/${usPayrollRun}` : kind.list}>Open {kind.label.toLowerCase()} screen →</Link>}
             </div>
             {doc ? <><DocSummary entry={entry} doc={doc} /><DocLines doc={doc} /></>
               : <p className="text-sm text-gray-500">{entry.sourceType ? 'Posted by the screen above.' : 'Entered by hand on the Ledger screen.'}</p>}

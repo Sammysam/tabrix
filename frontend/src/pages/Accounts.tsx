@@ -6,21 +6,30 @@ import { useCommand } from '../lib/commands';
 import Table from '../components/Table';
 import Dialog from '../components/desktop/Dialog';
 import { CURRENCIES } from '../lib/countries';
+import { useAuth } from '../contexts/AuthContext';
+import { askConfirm } from '../lib/confirm';
+import { toast } from '../lib/toast';
 import { region, todayIso } from '../lib/region';
 
 interface Account { id: string; code: string; name: string; type: string; subtype: string | null; currency?: string | null }
 
 const TYPES = ['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE'];
 const SUBTYPES: Record<string, string[]> = {
-  ASSET: ['current_asset', 'fixed_asset', 'non_current_asset', 'bank'],
-  LIABILITY: ['current_liability', 'non_current_liability', 'long_term_loan'],
+  ASSET: ['bank', 'current_asset', 'inventory', 'fixed_asset', 'non_current_asset'],
+  LIABILITY: ['current_liability', 'long_term_liability', 'non_current_liability', 'long_term_loan'],
   EQUITY: ['equity'],
   REVENUE: ['operating_revenue', 'other_income'],
   EXPENSE: ['cogs', 'operating_expense', 'other_expense'],
 };
+const subtypeLabel = (s: string) => s.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
 const EMPTY = { code: '', name: '', type: 'ASSET', subtype: '', currency: '' };
 
 export default function Accounts() {
+  const { hasPermission } = useAuth();
+  const canPost = hasPermission('ledger:post');
+  // N2: without the Accounts right the chart is read-only.
+  const canEdit = hasPermission('accounts');
   const navigate = useNavigate();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -46,7 +55,7 @@ export default function Accounts() {
   };
   const close = () => { setShowForm(false); setEditing(null); setError(''); };
   // Ctrl+N / Esc and the toolbar, via the desktop shell.
-  useCommand('new', openNew);
+  useCommand('new', () => { if (canEdit) openNew(); });
   useCommand('close', close);
 
   const submit = async (e: FormEvent) => {
@@ -65,12 +74,12 @@ export default function Accounts() {
   };
 
   const remove = async (row: Account) => {
-    if (!window.confirm(`Delete account "${row.code} – ${row.name}"? This cannot be undone.`)) return;
+    if (!(await askConfirm(`Delete account "${row.code} – ${row.name}"? This cannot be undone.`))) return;
     try {
       await api.delete(`/accounts/${row.id}`);
       load();
     } catch (err) {
-      alert(errMsg(err, 'Failed to delete account'));
+      toast(errMsg(err, 'Failed to delete account'));
     }
   };
 
@@ -95,7 +104,7 @@ export default function Accounts() {
     <div>
       <PageHeader
         title="Chart of Accounts"
-        action={<button onClick={() => (showForm ? close() : openNew())} className="btn btn-primary">+ New Account</button>}
+        action={canEdit && <button onClick={() => (showForm ? close() : openNew())} className="btn btn-primary">+ New Account</button>}
       />
 
       {showForm && (
@@ -107,14 +116,15 @@ export default function Accounts() {
             <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, subtype: '', currency: '' })} aria-label="Account type">
               {TYPES.map((t) => <option key={t}>{t}</option>)}
             </select>
-            <input list="account-subtypes" placeholder="Subtype (optional, e.g. current_asset)" value={form.subtype}
-              onChange={(e) => setForm({ ...form, subtype: e.target.value })} aria-label="Subtype" />
-            <datalist id="account-subtypes">
-              {(SUBTYPES[form.type] ?? []).map((s) => <option key={s} value={s} />)}
-            </datalist>
+            {/* M3: a list, not free text, so reports (cash flow, balance sheet) class the account correctly. */}
+            <select value={form.subtype} onChange={(e) => setForm({ ...form, subtype: e.target.value })} aria-label="Subtype">
+              <option value="">Kind of account (optional)</option>
+              {(SUBTYPES[form.type] ?? []).map((s) => <option key={s} value={s}>{subtypeLabel(s)}</option>)}
+              {form.subtype && !(SUBTYPES[form.type] ?? []).includes(form.subtype) && <option value={form.subtype}>{subtypeLabel(form.subtype)}</option>}
+            </select>
             {canHaveCurrency && (
               <label className="text-xs font-medium text-gray-600" style={{ gridColumn: '1 / -1' }}>
-                Currency — for a bank account kept in a foreign currency, such as a USD account
+                Currency — for a bank account kept in a foreign currency, such as a {home === 'USD' ? 'EUR' : 'USD'} account
                 <select className="mt-1" value={form.currency || home} onChange={(e) => setForm({ ...form, currency: e.target.value === home ? '' : e.target.value })} aria-label="Account currency">
                   <option value={home}>{home} (home)</option>
                   {CURRENCIES.filter((c) => c !== home).map((c) => <option key={c} value={c}>{c}</option>)}
@@ -137,15 +147,15 @@ export default function Accounts() {
           { header: 'Code',     accessor: 'code' },
           { header: 'Name',     accessor: (r) => <button className="btn-link" onClick={() => navigate(`/ledger/account/${r.id}`)}>{r.name}</button> },
           { header: 'Type',     accessor: 'type' },
-          { header: 'Subtype',  accessor: (r) => r.subtype ?? '—' },
+          { header: 'Kind',     accessor: (r) => (r.subtype ? subtypeLabel(r.subtype) : '—') },
           { header: 'Currency', accessor: (r) => r.currency ?? home },
           { header: '', accessor: (r) => (
             <span className="flex gap-3">
-              <button onClick={() => openEdit(r)} className="btn-link text-xs">Edit</button>
-              {r.currency && (
+              {canEdit && <button onClick={() => openEdit(r)} className="btn-link text-xs">Edit</button>}
+              {r.currency && canPost && (
                 <button onClick={() => { setRevaluing(r); setRevalMsg(''); setReval({ date: todayIso(), rate: '' }); }} className="btn-link text-xs">Revalue</button>
               )}
-              <button onClick={() => remove(r)} className="btn-link text-xs" style={{ color: '#dc2626' }}>Delete</button>
+              {canEdit && <button onClick={() => remove(r)} className="btn-link text-xs" style={{ color: '#dc2626' }}>Delete</button>}
             </span>
           )},
         ]}

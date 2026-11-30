@@ -78,6 +78,7 @@ pub struct ServerHandle {
     join: JoinHandle<()>,
     scheduler: JoinHandle<()>,
     shopify_sync: JoinHandle<()>,
+    recurring: JoinHandle<()>,
     /// Held for the server's lifetime: one server per data folder.
     _lock: std::fs::File,
 }
@@ -87,6 +88,7 @@ impl ServerHandle {
     pub async fn shutdown(mut self) {
         self.scheduler.abort();
         self.shopify_sync.abort();
+        self.recurring.abort();
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
@@ -115,7 +117,7 @@ pub async fn start_with_updater(
     updater: Option<std::sync::Arc<dyn crate::updates::Updater>>,
     channel: crate::updates::UpdateChannel,
 ) -> anyhow::Result<ServerHandle> {
-    start_with_shell(config, updater, channel, None).await
+    start_with_shell(config, updater, channel, None, None).await
 }
 
 /// [`start_with_updater`], plus the desktop shell's Windows verification for password recovery
@@ -125,6 +127,7 @@ pub async fn start_with_shell(
     updater: Option<std::sync::Arc<dyn crate::updates::Updater>>,
     channel: crate::updates::UpdateChannel,
     verifier: Option<std::sync::Arc<dyn crate::local_verify::WindowsVerifier>>,
+    picker: Option<std::sync::Arc<dyn crate::folder_pick::FolderPicker>>,
 ) -> anyhow::Result<ServerHandle> {
     config.check_local_data_dir()?;
     std::fs::create_dir_all(&config.data_dir).context("creating the data folder")?;
@@ -151,6 +154,7 @@ pub async fn start_with_shell(
         tracing::info!(added, "fresh install: default chart of accounts created");
     }
     bootstrap_admin_from_env(&db).await?;
+    payroll::us_setup::tidy_accounts_on_start(&db).await.context("tidying the chart of accounts")?;
 
     let listener = TcpListener::bind(config.bind).await.with_context(|| format!("binding {}", config.bind))?;
     let addr = listener.local_addr()?;
@@ -158,7 +162,8 @@ pub async fn start_with_shell(
         .with_data_dir(config.data_dir.clone())
         .with_lan_policy(config.lan_allowed.clone(), config.lan_host_names.clone())
         .with_updater(updater, channel)
-        .with_windows_verifier(verifier);
+        .with_windows_verifier(verifier)
+        .with_folder_picker(picker);
     let frontend = resolve_frontend_dir(config.frontend_dir.as_deref());
     match &frontend {
         Some(d) => tracing::info!("serving frontend from {}", d.display()),
@@ -180,8 +185,10 @@ pub async fn start_with_shell(
     let scheduler = backup::schedule::spawn(db.clone(), config.data_dir.clone());
     // D39: automatic Shopify sync, when it is switched on.
     let shopify_sync = integrations::spawn(db.clone(), config.data_dir.clone());
+    // D61: recurring invoices, made at start-up and every hour while the app runs.
+    let recurring = crate::recurring_runner::spawn(db.clone());
     tracing::info!(%addr, lan = config.lan_enabled, "accounting server listening");
-    Ok(ServerHandle { addr, db, shutdown: Some(tx), join, scheduler, shopify_sync, _lock: lock })
+    Ok(ServerHandle { addr, db, shutdown: Some(tx), join, scheduler, shopify_sync, recurring, _lock: lock })
 }
 
 /// An exclusive lock on `<data_dir>/.lock`: a second server (or a CLI restore) on the same

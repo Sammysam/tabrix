@@ -3,6 +3,7 @@ import api, { errMsg } from '../../api/client';
 import PageHeader from '../../components/PageHeader';
 import { AccountLink, ReportTable, type ReportRow } from '../../components/ReportTable';
 import type { AccountRef } from '../../lib/reportRows';
+import { isMoney } from '../../lib/accountChoices';
 import { fiscalYearStart, fmtDate, todayIso } from '../../lib/region';
 
 /**
@@ -16,6 +17,8 @@ interface Section { lines: { account: AccountRef; amount: number }[]; total: num
 interface CashFlowData {
   cashAccounts: AccountRef[];
   openingCash: number;
+  /** M4: balances brought in from another system during the period (part of the opening cash). */
+  broughtIn?: number;
   operating: Section;
   investing: Section;
   financing: Section;
@@ -24,6 +27,7 @@ interface CashFlowData {
 }
 
 export default function CashFlow() {
+  const [allAssets, setAllAssets] = useState(false);
   const today = todayIso();
   const yearStart = fiscalYearStart();
   const [dateFrom, setDateFrom] = useState(yearStart);
@@ -80,18 +84,25 @@ export default function CashFlow() {
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-sm">
         <span className="text-xs font-semibold text-gray-600">Cash and bank accounts:</span>
-        {assets.map((a) => (
+        {assets.filter((a) => allAssets || isMoney(a) || cash.has(a.id)).map((a) => (
           <label key={a.id} className="flex items-center gap-1.5">
             <input type="checkbox" checked={cash.has(a.id)} onChange={() => toggle(a.id)} />
             {a.code} {a.name}
           </label>
         ))}
+        <button type="button" className="btn-link text-xs" onClick={() => setAllAssets(!allAssets)}>
+          {allAssets ? 'Show only bank and cash' : 'Show other asset accounts'}
+        </button>
       </div>
 
       {data && (
         <div className="max-w-3xl space-y-3">
           <ReportTable title="Cash at the start" rows={[
-            { key: 'opening', label: `Cash and bank on ${fmtDate(ran.dateFrom)}`, amount: Number(data.openingCash), total: true },
+            ...(Number(data.broughtIn ?? 0) !== 0 ? [
+              { key: 'before', label: `Cash and bank on ${fmtDate(ran.dateFrom)}`, amount: Number(data.openingCash) - Number(data.broughtIn) },
+              { key: 'brought', label: 'Balances brought in from your old system', amount: Number(data.broughtIn) },
+            ] : []),
+            { key: 'opening', label: Number(data.broughtIn ?? 0) !== 0 ? 'Cash at the start' : `Cash and bank on ${fmtDate(ran.dateFrom)}`, amount: Number(data.openingCash), total: true },
           ]} />
           <ReportTable title="Operating activities" rows={rows('Operating', data.operating)} />
           <ReportTable title="Investing activities" rows={rows('Investing', data.investing)} />

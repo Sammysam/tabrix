@@ -6,7 +6,7 @@
 //! decimals), `sutaWageBase` (cents, empty = no limit), `ein`, `stateAccountNo`.
 
 use crate::us::{self, FilingStatus, UsInputs, YearToDate, W4};
-use crate::us_state::{load_rule, StateEmployee};
+use crate::us_state::StateEmployee;
 use app_core::money::Money;
 use app_core::time::{now_iso, today_local};
 use app_core::{AppError, AppResult};
@@ -205,6 +205,7 @@ pub async fn update_settings(db: &Db, p: UsSettingsPatch) -> AppResult<Value> {
     let mut tx = db.begin().await?;
     let mut put: Vec<(&str, String)> = Vec::new();
     let opt = |v: Option<String>| v.unwrap_or_default();
+    let country_changed = p.country.is_some();
     if let Some(v) = p.country {
         put.push(("payroll.country", v));
     }
@@ -245,13 +246,63 @@ pub async fn update_settings(db: &Db, p: UsSettingsPatch) -> AppResult<Value> {
         }
         database::settings::upsert(&mut tx, &crate::us_runs::setting_key(r.key), id.as_deref().unwrap_or("")).await?;
     }
-    if load_settings(&mut tx).await?.country == "US" {
+    let country = load_settings(&mut tx).await?.country;
+    if country == "US" {
         check_currency(&mut tx).await?;
         crate::us_runs::ensure_accounts(&mut tx).await?;
+    }
+    if country_changed {
+        tidy_country_accounts(&mut tx, &country).await?;
     }
     let out = settings_json(&mut tx).await?;
     tx.commit().await?;
     Ok(out)
+}
+
+/// D72: the Sri Lankan payroll accounts the baseline seeds on every install (code, name). N8: the
+/// staff loan and staff deduction accounts the Sri Lankan payroll uses as well.
+const LK_PAYROLL_ACCOUNTS: &[(&str, &str)] = &[
+    ("1300", "Staff Loans & Advances"),
+    ("2210", "EPF Payable"),
+    ("2220", "ETF Payable"),
+    ("2230", "PAYE Payable"),
+    ("2240", "Stamp Duty Payable"),
+    ("2250", "Staff Welfare Fund"),
+    ("2260", "Staff Deductions Payable"),
+    ("6110", "EPF & ETF Employer Contributions"),
+    ("6120", "Staff Welfare Expense"),
+];
+
+/// D72: a US company does not need the Sri Lankan payroll accounts: those still untouched (their
+/// seeded name, never posted to) are switched off when payroll is US, so they leave the reports
+/// and account lists, and switched on again when payroll goes back to Sri Lanka. Accounts that
+/// were renamed or used are left as they are.
+pub async fn tidy_country_accounts(conn: &mut SqliteConnection, country: &str) -> AppResult<()> {
+    let active = i64::from(country != "US");
+    for (code, name) in LK_PAYROLL_ACCOUNTS {
+        sqlx::query(
+            r#"UPDATE "accounts" SET "isActive" = ?3, "updatedAt" = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+               WHERE "code" = ?1 AND "name" = ?2 AND "isActive" <> ?3
+                 AND NOT EXISTS (SELECT 1 FROM "journal_lines" l WHERE l."accountId" = "accounts"."id")"#,
+        )
+        .bind(code)
+        .bind(name)
+        .bind(active)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// D72: at start-up, a company whose payroll is already US gets the same tidy-up (only ever
+/// switching accounts off here, never on).
+pub async fn tidy_accounts_on_start(db: &Db) -> AppResult<()> {
+    let mut tx = db.begin().await?;
+    if load_settings(&mut tx).await?.country == "US" {
+        tidy_country_accounts(&mut tx, "US").await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 // ─── Employee pay and Form W-4 ──────────────────────────────────────────────
@@ -278,6 +329,25 @@ pub struct UsTax {
     pub state_allowances: i64,
     pub state_extra_withholding: Money,
     pub state_exempt: bool,
+    /// D64: head of household on the state form, second allowances, a dollar amount replacing
+    /// the standard deduction, an annual dollar credit, an elected percentage (ppm).
+    pub state_head_of_household: bool,
+    pub state_second_allowances: i64,
+    pub state_deduction_override: Option<Money>,
+    pub state_annual_credit: Money,
+    pub state_elected_rate: Option<i64>,
+    /// D65: Mississippi's exemption dollars.
+    pub state_annual_deduction: Money,
+    /// D66: the state form's status code or table letter.
+    pub state_code: Option<String>,
+    /// D67: leave programs the employee is exempt from (e.g. WA_CARES).
+    pub leave_exempt: Vec<String>,
+    /// D69: the localities the employee is withheld for.
+    pub local_taxes: Vec<crate::us_local::Assignment>,
+    /// D63: the home state (None = lives in the work state) and the other states worked in,
+    /// with shares in hundredths of a percent (the work state has the rest).
+    pub resident_state: Option<String>,
+    pub other_work_states: Vec<(String, i64)>,
 }
 
 impl UsTax {
@@ -288,6 +358,13 @@ impl UsTax {
             allowances: self.state_allowances,
             extra: self.state_extra_withholding,
             exempt: self.state_exempt,
+            head_of_household: self.state_head_of_household,
+            second_allowances: self.state_second_allowances,
+            deduction_override: self.state_deduction_override.map(Money::cents),
+            annual_credit: self.state_annual_credit.cents(),
+            elected_rate: self.state_elected_rate,
+            annual_deduction: self.state_annual_deduction.cents(),
+            code: self.state_code.clone(),
         }
     }
 
@@ -332,6 +409,17 @@ impl UsTax {
             state_allowances: 0,
             state_extra_withholding: Money::ZERO,
             state_exempt: false,
+            state_head_of_household: false,
+            state_second_allowances: 0,
+            state_deduction_override: None,
+            state_annual_credit: Money::ZERO,
+            state_elected_rate: None,
+            state_annual_deduction: Money::ZERO,
+            state_code: None,
+            leave_exempt: Vec::new(),
+            local_taxes: Vec::new(),
+            resident_state: None,
+            other_work_states: Vec::new(),
         }
     }
 }
@@ -358,6 +446,23 @@ fn from_row(r: &SqliteRow) -> AppResult<UsTax> {
         state_allowances: r.try_get("stateAllowances")?,
         state_extra_withholding: m("stateExtraWithholding")?,
         state_exempt: r.try_get("stateExempt")?,
+        state_head_of_household: r.try_get("stateHeadOfHousehold")?,
+        state_second_allowances: r.try_get("stateSecondAllowances")?,
+        state_deduction_override: r.try_get::<Option<i64>, _>("stateDeductionOverride")?.map(Money::from_cents),
+        state_annual_credit: m("stateAnnualCredit")?,
+        state_elected_rate: r.try_get("stateElectedRate")?,
+        state_annual_deduction: m("stateAnnualDeduction")?,
+        state_code: r.try_get("stateCode")?,
+        leave_exempt: json_col(r, "leaveExempt")?
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+        local_taxes: json_col(r, "localTaxes")?
+            .as_array()
+            .map(|a| a.iter().filter_map(crate::us_local::Assignment::from_json).collect())
+            .unwrap_or_default(),
+        resident_state: r.try_get::<Option<String>, _>("residentState")?.filter(|s| !s.is_empty()),
+        other_work_states: crate::us_states::parse_others(&r.try_get::<String, _>("otherWorkStates")?),
     })
 }
 
@@ -392,10 +497,23 @@ fn tax_json(employee_id: &str, t: &UsTax, updated_at: Option<String>) -> Value {
         "exemptFromWithholding": t.exempt_from_withholding,
         "pretax401k": t.pretax_401k.to_json_number(),
         "pretaxSection125": t.pretax_section125.to_json_number(),
-        "stateFilingStatus": t.state_filing_status,
+        "stateFilingStatus": if t.state_head_of_household { "HEAD_OF_HOUSEHOLD" } else { t.state_filing_status.as_str() },
         "stateAllowances": t.state_allowances,
         "stateExtraWithholding": t.state_extra_withholding.to_json_number(),
         "stateExempt": t.state_exempt,
+        "stateSecondAllowances": t.state_second_allowances,
+        "stateDeductionOverride": t.state_deduction_override.map(Money::to_json_number),
+        "stateAnnualCredit": t.state_annual_credit.to_json_number(),
+        "stateElectedRate": t.state_elected_rate.map(ppm_to_percent),
+        "stateAnnualDeduction": t.state_annual_deduction.to_json_number(),
+        "stateCode": t.state_code,
+        "leaveExempt": t.leave_exempt,
+        "localTaxes": t.local_taxes.iter().map(|a| json!({"code": a.code, "resident": a.resident, "allowances": a.allowances,
+            "secondAllowances": a.second_allowances, "extra": Money::from_cents(a.extra).to_json_number(), "exempt": a.exempt})).collect::<Vec<_>>(),
+        "residentState": t.resident_state,
+        "otherWorkStates": t.other_work_states.iter()
+            .map(|(s, share)| json!({"state": s, "percent": Money::from_cents(*share).to_json_number()}))
+            .collect::<Vec<_>>(),
         "updatedAt": updated_at,
     })
 }
@@ -418,14 +536,16 @@ pub async fn put_tax(db: &Db, employee_id: &str, t: UsTax) -> AppResult<Value> {
     if t.w4_version == "LEGACY" && t.filing_status == "HEAD_OF_HOUSEHOLD" {
         return Err(AppError::bad_request("Head of household is only on the 2020 and later Form W-4"));
     }
+    crate::us_states::allocations(&t.work_state, &t.other_work_states)?;
     let mut tx = db.begin().await?;
     employees::records::find_one(&mut tx, employee_id).await?;
     sqlx::query(
         r#"INSERT INTO "employee_us_tax" ("employeeId","workState","payType","annualSalary","hourlyRate","w4Version",
              "filingStatus","multipleJobs","dependentsCredit","otherIncome","deductions","extraWithholding","allowances",
              "exemptFromWithholding","pretax401k","pretaxSection125","stateFilingStatus","stateAllowances",
-             "stateExtraWithholding","stateExempt","createdAt","updatedAt")
-           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?21)
+             "stateExtraWithholding","stateExempt","residentState","otherWorkStates","stateHeadOfHousehold",
+             "stateSecondAllowances","stateDeductionOverride","stateAnnualCredit","stateElectedRate","stateAnnualDeduction","stateCode","leaveExempt","localTaxes","createdAt","updatedAt")
+           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?21,?21)
            ON CONFLICT ("employeeId") DO UPDATE SET
              "workState" = excluded."workState", "payType" = excluded."payType",
              "annualSalary" = excluded."annualSalary", "hourlyRate" = excluded."hourlyRate",
@@ -436,7 +556,16 @@ pub async fn put_tax(db: &Db, employee_id: &str, t: UsTax) -> AppResult<Value> {
              "exemptFromWithholding" = excluded."exemptFromWithholding", "pretax401k" = excluded."pretax401k",
              "pretaxSection125" = excluded."pretaxSection125", "stateFilingStatus" = excluded."stateFilingStatus",
              "stateAllowances" = excluded."stateAllowances", "stateExtraWithholding" = excluded."stateExtraWithholding",
-             "stateExempt" = excluded."stateExempt", "updatedAt" = excluded."updatedAt""#,
+             "stateExempt" = excluded."stateExempt", "residentState" = excluded."residentState",
+             "otherWorkStates" = excluded."otherWorkStates", "stateHeadOfHousehold" = excluded."stateHeadOfHousehold",
+             "stateSecondAllowances" = excluded."stateSecondAllowances",
+             "stateDeductionOverride" = excluded."stateDeductionOverride",
+             "stateAnnualCredit" = excluded."stateAnnualCredit", "stateElectedRate" = excluded."stateElectedRate",
+             "stateAnnualDeduction" = excluded."stateAnnualDeduction",
+             "stateCode" = excluded."stateCode",
+             "leaveExempt" = excluded."leaveExempt",
+             "localTaxes" = excluded."localTaxes",
+             "updatedAt" = excluded."updatedAt""#,
     )
     .bind(employee_id)
     .bind(&t.work_state)
@@ -459,6 +588,17 @@ pub async fn put_tax(db: &Db, employee_id: &str, t: UsTax) -> AppResult<Value> {
     .bind(t.state_extra_withholding.cents())
     .bind(t.state_exempt)
     .bind(now_iso())
+    .bind(t.resident_state.as_deref().filter(|r| *r != t.work_state))
+    .bind(crate::us_states::others_json(&t.other_work_states))
+    .bind(t.state_head_of_household)
+    .bind(t.state_second_allowances)
+    .bind(t.state_deduction_override.map(Money::cents))
+    .bind(t.state_annual_credit.cents())
+    .bind(t.state_elected_rate)
+    .bind(t.state_annual_deduction.cents())
+    .bind(&t.state_code)
+    .bind(serde_json::to_string(&t.leave_exempt).unwrap_or_else(|_| "[]".into()))
+    .bind(Value::Array(t.local_taxes.iter().map(crate::us_local::Assignment::to_json).collect()).to_string())
     .execute(&mut *tx)
     .await?;
     let (saved, at) = load_tax(&mut tx, employee_id).await?.ok_or_else(|| AppError::internal("US tax row missing"))?;
@@ -527,6 +667,9 @@ pub async fn preview(db: &Db, employee_id: &str, req: PreviewRequest) -> AppResu
         .and_then(|y| y.parse().ok())
         .ok_or_else(|| AppError::bad_request("payDate must be YYYY-MM-DD"))?;
     let periods = periods_per_year(&s.pay_frequency);
+    let (suta_state, suta_rate, suta_wage_base) = crate::us_states::unemployment_for(&mut c, &s, &t.work_state).await?;
+    // D68: the state's extra charges on the same unemployment wages.
+    let suta_rate = suta_rate + crate::us_states::surcharge_for(&mut c, &t.work_state).await?;
     let gross = match req.gross {
         Some(g) => g,
         None => period_gross(&t, periods, req.hours)?,
@@ -540,36 +683,76 @@ pub async fn preview(db: &Db, employee_id: &str, req: PreviewRequest) -> AppResu
         w4: t.w4(),
         exempt_from_withholding: t.exempt_from_withholding,
         ytd: req.ytd,
-        suta_rate: s.suta_rate,
-        suta_wage_base: s.suta_wage_base,
+        suta_rate,
+        suta_wage_base,
         futa_credit_reduction: s.futa_credit_reduction,
     };
     let mut figures = us::compute(&inputs)?;
-    let rule = load_rule(&mut c, &t.work_state).await?;
-    let state_wages = match &rule {
-        Some(r) => crate::us_state::state_wages(gross, t.pretax_401k, t.pretax_section125, r),
-        None => Money::ZERO,
+    let plan =
+        crate::us_states::plan(&mut c, &t.work_state, &t.other_work_states, t.resident_state.as_deref(), &pay_date)
+            .await?;
+    let pay = crate::us_states::Paycheck {
+        gross,
+        pretax_401k: t.pretax_401k,
+        pretax_125: t.pretax_section125,
+        periods,
+        context: crate::us_states::context_with_ytd(&figures, &req.ytd)?,
     };
-    let state_tax = match &rule {
-        Some(r) => crate::us_state::withholding(state_wages, periods, r, &t.state_employee())?,
-        None => Money::ZERO,
-    };
+    let parts = plan.split(&pay, &t.state_employee())?;
     let too_large = || AppError::bad_request("Amount is too large");
+    let state_tax = parts.iter().try_fold(Money::ZERO, |a, p| a.checked_add(p.tax)).ok_or_else(too_large)?;
+    let main = parts.iter().find(|p| p.state == t.work_state);
+    let state_wages = main.map(|p| p.wages).unwrap_or(Money::ZERO);
     figures.employee_taxes = figures.employee_taxes.checked_add(state_tax).ok_or_else(too_large)?;
     figures.net_pay = figures.net_pay.checked_sub(state_tax).ok_or_else(too_large)?;
-    let mut notes = vec!["Local (city / county) income tax is not included.".to_string()];
-    if rule.is_none() {
+    // D67: disability and paid leave (as if nothing were counted earlier this year).
+    let plans = crate::us_leave::plans_for(&mut c, &t.work_state, &pay_date, &t.leave_exempt).await?;
+    let leave = crate::us_leave::contributions(
+        &plans,
+        gross,
+        t.pretax_401k,
+        t.pretax_section125,
+        periods,
+        &Default::default(),
+    )?;
+    let leave_employee = Money::from_cents(leave.iter().map(|x| x.employee).sum());
+    let leave_employer = Money::from_cents(leave.iter().map(|x| x.employer).sum());
+    figures.employee_taxes = figures.employee_taxes.checked_add(leave_employee).ok_or_else(too_large)?;
+    figures.net_pay = figures.net_pay.checked_sub(leave_employee).ok_or_else(too_large)?;
+    figures.employer_taxes = figures.employer_taxes.checked_add(leave_employer).ok_or_else(too_large)?;
+    figures.cost_to_employer = figures.cost_to_employer.checked_add(leave_employer).ok_or_else(too_large)?;
+    // D69: local taxes (as if nothing were counted earlier this year).
+    let local_plans = crate::us_local::plans_for(&mut c, &t.local_taxes).await?;
+    let local = crate::us_local::contributions(
+        &local_plans,
+        gross,
+        t.pretax_401k,
+        t.pretax_section125,
+        periods,
+        &pay_date,
+        &crate::us_states::context(&figures)?,
+        t.state_filing_status == "MARRIED",
+        &Default::default(),
+    )?;
+    let local_employee = Money::from_cents(local.iter().map(|x| x.employee).sum());
+    let local_employer = Money::from_cents(local.iter().map(|x| x.employer).sum());
+    figures.employee_taxes = figures.employee_taxes.checked_add(local_employee).ok_or_else(too_large)?;
+    figures.net_pay = figures.net_pay.checked_sub(local_employee).ok_or_else(too_large)?;
+    figures.employer_taxes = figures.employer_taxes.checked_add(local_employer).ok_or_else(too_large)?;
+    figures.cost_to_employer = figures.cost_to_employer.checked_add(local_employer).ok_or_else(too_large)?;
+    let mut notes: Vec<String> = Vec::new();
+    if t.local_taxes.is_empty() {
+        notes.push("No local (city / county) taxes are set for this employee.".to_string());
+    }
+    for st in &plan.missing {
         notes.push(format!(
-            "No state income tax rules for {} yet — add them under US payroll settings. State tax is left out here.",
-            t.work_state
+            "No state income tax rules for {st} yet — add them under US payroll settings. State tax is left out here."
         ));
     }
-    if s.state.as_deref().is_some_and(|st| st != t.work_state) {
+    if suta_state != t.work_state {
         notes.push(format!(
             "{} works in {}, but state unemployment uses the company's {} rate.",
-            e.name,
-            t.work_state,
-            s.state.as_deref().unwrap_or("")
+            e.name, t.work_state, suta_state
         ));
     }
     Ok(json!({
@@ -584,10 +767,27 @@ pub async fn preview(db: &Db, employee_id: &str, req: PreviewRequest) -> AppResu
         "taxes": figures_json(&figures),
         "stateTax": {
             "state": t.work_state,
-            "configured": rule.is_some(),
+            "configured": plan.missing.is_empty(),
             "wages": state_wages.to_json_number(),
             "tax": state_tax.to_json_number(),
         },
+        "stateTaxes": parts.iter().map(|p| json!({
+            "state": p.state, "kind": p.kind, "percent": Money::from_cents(p.share).to_json_number(),
+            "wages": p.wages.to_json_number(), "tax": p.tax.to_json_number(),
+        })).collect::<Vec<_>>(),
+        "unemploymentState": suta_state,
+        "leave": leave.iter().map(|x| json!({
+            "id": x.id, "state": x.state, "name": x.name,
+            "wages": Money::from_cents(x.wages).to_json_number(),
+            "employee": Money::from_cents(x.employee).to_json_number(),
+            "employer": Money::from_cents(x.employer).to_json_number(),
+        })).collect::<Vec<_>>(),
+        "local": local.iter().map(|x| json!({
+            "id": x.id, "state": x.state, "name": x.name,
+            "wages": Money::from_cents(x.wages).to_json_number(),
+            "employee": Money::from_cents(x.employee).to_json_number(),
+            "employer": Money::from_cents(x.employer).to_json_number(),
+        })).collect::<Vec<_>>(),
         "notes": notes,
     }))
 }

@@ -92,11 +92,11 @@ fn local_only(path: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// `Documents\Cenango Backups` of the user running the app (`USERPROFILE` on Windows, `HOME`
+/// `Documents\TallyCheck Backups` of the user running the app (`USERPROFILE` on Windows, `HOME`
 /// on macOS, D53).
 pub fn default_folder() -> Option<String> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(home).join("Documents").join("Cenango Backups").to_string_lossy().to_string())
+    Some(PathBuf::from(home).join("Documents").join("TallyCheck Backups").to_string_lossy().to_string())
 }
 
 pub async fn status(State(s): State<AppState>, _a: LocalAdmin) -> AppResult<Json<Value>> {
@@ -106,6 +106,8 @@ pub async fn status(State(s): State<AppState>, _a: LocalAdmin) -> AppResult<Json
         "passwordSet": password_set,
         "settings": schedule::load_settings(dir),
         "status": schedule::load_status(dir),
+        "nextBackupDue": schedule::next_due(&schedule::load_settings(dir), &schedule::load_status(dir)),
+        "canChooseFolder": s.folder_picker.is_some(),
         "stagedRestore": staged_manifest(dir),
         "defaultFolder": default_folder(),
         "dataFolder": dir.to_string_lossy(),
@@ -136,6 +138,7 @@ pub async fn update_settings(State(s): State<AppState>, _a: LocalAdmin, body: Js
     let dir = data_dir(&s)?;
     let b = body.object();
     let mut settings = schedule::load_settings(dir);
+    let was_enabled = settings.enabled;
     if let Some(v) = b.get("enabled") {
         settings.enabled =
             v.as_bool().ok_or_else(|| AppError::validation(vec!["enabled must be a boolean value".into()]))?;
@@ -151,13 +154,52 @@ pub async fn update_settings(State(s): State<AppState>, _a: LocalAdmin, body: Js
         settings.keep =
             keep.ok_or_else(|| AppError::validation(vec!["keep must be a whole number from 1 to 365".into()]))? as u32;
     }
+    if let Some(v) = b.get("everyDays") {
+        let days = v.as_u64().filter(|d| (1..=u64::from(schedule::MAX_EVERY_DAYS)).contains(d));
+        settings.every_days = days.ok_or_else(|| {
+            AppError::validation(vec![format!(
+                "everyDays must be a whole number from 1 to {}",
+                schedule::MAX_EVERY_DAYS
+            )])
+        })? as u32;
+    }
     if settings.enabled {
-        let folder =
-            settings.folder.clone().ok_or_else(|| AppError::bad_request("Choose a folder for the daily backups"))?;
+        let folder = settings
+            .folder
+            .clone()
+            .ok_or_else(|| AppError::bad_request("Choose a folder for the automatic backups"))?;
         std::fs::create_dir_all(&folder).map_err(|e| AppError::bad_request(format!("Cannot use that folder: {e}")))?;
     }
     schedule::save_settings(dir, &settings).map_err(AppError::internal)?;
-    Ok(Json(json!(settings)))
+    // D75: switching automatic backups on makes the first copy straight away (when one is due),
+    // so "on" is never shown while no backup exists. A failure is reported, the settings stay saved.
+    let mut answer = json!(settings);
+    if settings.enabled && !was_enabled {
+        match schedule::run_if_due(&s.db, dir).await {
+            Some(Ok(info)) => {
+                tracing::info!(file = %info.file, "first scheduled backup written and verified");
+                answer["firstBackup"] = json!(info);
+            }
+            Some(Err(e)) => answer["firstBackupError"] = json!(e.to_string()),
+            None => {}
+        }
+    }
+    Ok(Json(answer))
+}
+
+/// D62: opens the system's folder window on the main PC (desktop app only) and answers the
+/// chosen folder, or `null` when the person closed it. A network folder is refused as when typed.
+pub async fn choose_folder(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
+    let picker = s.folder_picker.clone().ok_or_else(|| {
+        AppError::bad_request("Choosing a folder works in the TallyCheck desktop app; type the folder instead")
+    })?;
+    let start = text(&body.object(), "start").filter(|f| !is_unc_path(f) && Path::new(f).is_dir());
+    let chosen =
+        picker.pick("Choose a folder for TallyCheck backups".into(), start).await.map_err(AppError::bad_request)?;
+    if let Some(f) = &chosen {
+        local_only(f)?;
+    }
+    Ok(Json(json!({ "folder": chosen })))
 }
 
 pub async fn run(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<(StatusCode, Json<Value>)> {
