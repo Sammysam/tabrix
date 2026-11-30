@@ -12,7 +12,8 @@
 #                               "3rd Party Mac Developer Installer"
 #   MAS_CERTIFICATES_PASSWORD   that .p12's password
 #   MAS_PROVISIONING_PROFILE    base64 of the Mac App Store provisioning profile (.provisionprofile)
-#   APPLE_TEAM_ID               the 10-character Team ID
+#   APPLE_TEAM_ID               optional: the 10-character Team ID (secret or variable); without it,
+#                               the one in the app certificate's name, e.g. (H4TYCSEM4B)
 #   APPLE_API_ISSUER            App Store Connect API key: issuer ID   (already used by macos.yml)
 #   APPLE_API_KEY               App Store Connect API key: key ID      (already used by macos.yml)
 #   APPLE_API_KEY_P8            App Store Connect API key: the .p8 text (already used by macos.yml)
@@ -75,6 +76,7 @@ jobs:
           MAS_CERTIFICATES_P12: ${{ secrets.MAS_CERTIFICATES_P12 }}
           MAS_CERTIFICATES_PASSWORD: ${{ secrets.MAS_CERTIFICATES_PASSWORD }}
           MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
+          APPLE_TEAM_ID_SET: ${{ secrets.APPLE_TEAM_ID || vars.APPLE_TEAM_ID }}
         run: |
           for v in MAS_CERTIFICATES_P12 MAS_CERTIFICATES_PASSWORD MAS_PROVISIONING_PROFILE; do
             if [ -z "${!v}" ]; then echo "::error::Secret $v is not set (docs/macos-app-store.md)"; exit 1; fi
@@ -103,13 +105,17 @@ jobs:
           echo "Installer certificate: $INSTALLER_ID"
           echo "APPLE_SIGNING_IDENTITY=$APP_ID" >> "$GITHUB_ENV"
           echo "APPLE_INSTALLER_IDENTITY=$INSTALLER_ID" >> "$GITHUB_ENV"
+          # The Team ID: the APPLE_TEAM_ID secret or variable, else the one in the certificate's name.
+          TEAM_ID="${APPLE_TEAM_ID_SET:-$(printf '%s' "$APP_ID" | sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p')}"
+          if [ -z "$TEAM_ID" ]; then echo "::error::No Team ID: set the APPLE_TEAM_ID secret"; exit 1; fi
+          echo "Team ID: $TEAM_ID"
+          echo "APPLE_TEAM_ID=$TEAM_ID" >> "$GITHUB_ENV"
 
           printf '%s' "$MAS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/mas.provisionprofile"
           echo "APPLE_PROVISIONING_PROFILE=$RUNNER_TEMP/mas.provisionprofile" >> "$GITHUB_ENV"
 
       - name: Build the App Store package
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_BUILD_NUMBER: ${{ github.run_number }}
         run: bash tools/build_macos_appstore.sh
 
