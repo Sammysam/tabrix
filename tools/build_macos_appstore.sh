@@ -41,6 +41,9 @@ BUNDLE_ID=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.
 /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $APPLE_TEAM_ID" "$OUT/appstore.entitlements"
 plutil -lint "$OUT/appstore.entitlements"
 cp "$APPLE_PROVISIONING_PROFILE" "$OUT/embedded.provisionprofile"
+# Readable by everyone: a profile saved owner-only (as CI saves secrets) would make the installed
+# app unreadable to its user, and App Store Connect refuses such a package (error 90255).
+chmod 644 "$OUT/embedded.provisionprofile"
 
 # The App Store reads the app icon from an asset catalog (Assets.car) named by CFBundleIconName;
 # without it, Transporter shows no icon and the upload is rejected (ITMS-90546 / ITMS-90713).
@@ -114,6 +117,9 @@ codesign --display --entitlements - "$APP" | grep -q "com.apple.security.app-san
 echo "==> Installer package"
 VERSION=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
 PKG="$OUT/TallyCheck_$VERSION.pkg"
+# Every file in the app readable (and folders openable) by every user, whatever the umask was
+# (error 90255). Permissions are not part of the code signature, so this does not break it.
+chmod -R u+rwX,go+rX-w "$APP"
 xcrun productbuild --sign "$APPLE_INSTALLER_IDENTITY" --component "$APP" /Applications "$PKG"
 ls -l "$PKG"
 echo "Upload $PKG with Transporter (or: xcrun altool --upload-app --type macos ...)."
