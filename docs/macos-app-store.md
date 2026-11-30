@@ -71,3 +71,43 @@ bash tools/build_macos_appstore.sh
 Then upload `target/macos-appstore/TallyCheck_<version>.pkg` with **Transporter** (free in the
 Mac App Store), select the build in App Store Connect and **Submit for Review** (usually 1–3
 days). The version must be higher than any build uploaded before.
+
+## Build and upload from GitHub (CI/CD)
+
+`.github/workflows/macos-appstore.yml` (**Mac App Store**) builds the package on a GitHub Mac runner
+with the same script and uploads it to App Store Connect, where it appears in **TestFlight** after
+Apple's processing (10–30 minutes). It runs on every pushed tag `v<version>` (next to the Windows
+release and the website `.dmg`), or by hand: **Actions → Mac App Store → Run workflow**, with
+**upload** switched off to only build. The `.pkg` is also kept as the run's artifact.
+**Submit for Review** stays a person's step in App Store Connect.
+
+Every run gets its own build number (`CFBundleVersion` = the run number), because App Store
+Connect refuses a build number it has seen before. A package built by hand on a Mac has the app
+version as its build number; set `APPLE_BUILD_NUMBER` higher than the last CI run before uploading
+one by hand.
+
+### Secrets (once, Settings → Secrets and variables → Actions)
+
+| Secret | What |
+|---|---|
+| `MAS_CERTIFICATES_P12` | base64 of one `.p12` holding both certificates with their private keys |
+| `MAS_CERTIFICATES_PASSWORD` | that `.p12`'s password |
+| `MAS_PROVISIONING_PROFILE` | base64 of the Mac App Store `.provisionprofile` |
+| `APPLE_TEAM_ID` | the 10-character Team ID |
+| `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_P8` | the App Store Connect API key (already set for the `.dmg`) |
+
+On the Mac that holds the certificates:
+
+1. **Keychain Access → login → My Certificates**: select both
+   `3rd Party Mac Developer Application: …` and `3rd Party Mac Developer Installer: …`
+   (⌘-click), right-click → **Export 2 items…** → `mas-certificates.p12` with a strong password.
+2. In Terminal, copy each value and paste it as the secret:
+   ```
+   base64 -i mas-certificates.p12 | pbcopy                       # MAS_CERTIFICATES_P12
+   base64 -i ~/Downloads/<profile>.provisionprofile | pbcopy     # MAS_PROVISIONING_PROFILE
+   ```
+3. Delete `mas-certificates.p12` afterwards; the password manager keeps the copy.
+
+The API key must be allowed to upload builds (App Store Connect role Developer or higher; give it
+App Manager if the upload is refused as not authorised). When the profile or a certificate is
+renewed (yearly), update the two secrets.

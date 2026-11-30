@@ -13,6 +13,7 @@
 #   APPLE_INSTALLER_IDENTITY    "3rd Party Mac Developer Installer: <Company> (<TEAM ID>)"
 #   APPLE_TEAM_ID               the 10-character Team ID
 #   APPLE_PROVISIONING_PROFILE  path to the downloaded Mac App Store profile (.provisionprofile)
+#   APPLE_BUILD_NUMBER          optional: the build number (CI sets its run number)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -85,8 +86,15 @@ python3 tools/third_party_notices.py
 
 echo "==> App (sandboxed, store feature: no in-app updater)"
 npm ci --ignore-scripts --no-audit --no-fund
+# App Store Connect refuses a build number (CFBundleVersion) it has seen before: CI passes its run
+# number in APPLE_BUILD_NUMBER; without it the build number is the app version.
+EXTRA=()
+if [ -n "${APPLE_BUILD_NUMBER:-}" ]; then
+  EXTRA=(--config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$APPLE_BUILD_NUMBER\"}}}")
+  echo "Build number $APPLE_BUILD_NUMBER"
+fi
 npx tauri build --target universal-apple-darwin --bundles app --features store \
-  --config src-tauri/tauri.macos-appstore.json
+  --config src-tauri/tauri.macos-appstore.json ${EXTRA[@]+"${EXTRA[@]}"}
 
 APP=target/universal-apple-darwin/release/bundle/macos/TallyCheck.app
 # App Store Connect refuses a package whose Info.plist has no category (error 90242).
