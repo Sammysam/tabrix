@@ -4,7 +4,7 @@ Tabrix is Copyright (C) 2026 Cenango (Pvt) Ltd and is licensed under the MIT Lic
 (LICENSE-MIT) or the Apache License 2.0 (LICENSE-APACHE), at your option; see NOTICE.
 It is built with the libraries below, each under its own license, reproduced here as shipped.
 
-Rust crates: 492    npm packages: 58
+Rust crates: 493    npm packages: 58
 
 ==============================================================================
 RUST CRATES
@@ -6811,7 +6811,7 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 
-calamine 0.38.0 — MIT
+calamine 0.39.0 — MIT
   https://github.com/tafia/calamine
 
   --- LICENSE-MIT.md ---
@@ -8040,6 +8040,35 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 cfb 0.14.0 — MIT
+  https://github.com/mdsteele/rust-cfb
+
+  --- LICENSE ---
+
+MIT License
+
+Copyright (c) 2017 Matthew D. Steele
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------------
+
+cfb 0.16.0 — MIT
   https://github.com/mdsteele/rust-cfb
 
   --- LICENSE ---
@@ -84667,7 +84696,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 
-dompurify 3.4.17 — (MPL-2.0 OR Apache-2.0)
+dompurify 3.5.1 — (MPL-2.0 OR Apache-2.0)
   git://github.com/cure53/DOMPurify.git
 
   --- LICENSE ---

@@ -1499,6 +1499,8 @@ answer 201.
   libsqlite3-sys 0.30.1 → 0.40.0 (bundled SQLite 3.54+) for RUSTSEC-2026-0459; a test checks
   the SQLite version; the old `rsa` entry (RUSTSEC-2023-0071) left Cargo.lock with it. Run both
   audits before each release.
+  2026-12-04: calamine 0.38 → 0.39 (RUSTSEC-2026-0628, crafted .xls / .xlsb / .ods files; adds cfb
+  0.16, MIT) and dompurify 3.4.17 → 3.5.1 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j).
 - Fresh installs get the default chart automatically (D20); the migration itself still seeds
   only the 11 payroll accounts, as the reference did, so imports are unaffected.
 - `currentBalance` on bank accounts is never updated by postings (balances come from the

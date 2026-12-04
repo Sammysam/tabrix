@@ -916,19 +916,27 @@ mod tests {
             };
         }
         file.extend(fat.iter().flat_map(|v| v.to_le_bytes()));
-        let entry = |name: &str, typ: u8, start: u32, len: u32| {
+        // Directory entries as Excel writes them: no siblings (NOSTREAM), the root's child is the
+        // Workbook stream, colour black. calamine 0.39 (cfb 0.16) refuses a tree that links back
+        // to itself, which all-zero links would.
+        const NOSTREAM: u32 = u32::MAX;
+        let entry = |name: &str, typ: u8, child: u32, start: u32, len: u32| {
             let mut e = vec![0u8; 128];
             for (i, u) in name.encode_utf16().enumerate() {
                 e[2 * i..2 * i + 2].copy_from_slice(&u.to_le_bytes());
             }
             e[64..66].copy_from_slice(&((name.len() as u16 + 1) * 2).to_le_bytes());
             e[66] = typ;
+            e[67] = 1;
+            e[68..72].copy_from_slice(&NOSTREAM.to_le_bytes());
+            e[72..76].copy_from_slice(&NOSTREAM.to_le_bytes());
+            e[76..80].copy_from_slice(&child.to_le_bytes());
             e[116..120].copy_from_slice(&start.to_le_bytes());
             e[120..124].copy_from_slice(&len.to_le_bytes());
             e
         };
-        file.extend(entry("Root Entry", 5, END, 0));
-        file.extend(entry("Workbook", 2, 2, if cyclic { 1 << 30 } else { stream_len as u32 }));
+        file.extend(entry("Root Entry", 5, 1, END, 0));
+        file.extend(entry("Workbook", 2, NOSTREAM, 2, if cyclic { 1 << 30 } else { stream_len as u32 }));
         file.extend([0u8; 256]);
         file.extend(stream);
         file
