@@ -868,6 +868,76 @@ async fn reports_follow_reference_query_rules_and_permissions() -> TestResult {
     Ok(())
 }
 
+/// D88: saved reports are one list for everyone with `reports`; only report addresses are kept;
+/// the person who saved one or an Administrator may delete it.
+#[tokio::test]
+async fn saved_reports_are_shared_and_hold_only_report_addresses() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("admin", "Admin").await?;
+    let viewer = app.signed_in("viewer", "Viewer").await?;
+
+    let path = "/api/saved-reports";
+    let made = app
+        .call(
+            Method::POST,
+            path,
+            Some(&viewer),
+            Some(json!({"name": " August P&L ", "path": "/reports/profit-loss?from=2026-08-01&to=2026-08-31"})),
+        )
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED);
+    assert_eq!(made.body["name"], json!("August P&L"));
+    assert_eq!(made.body["createdBy"], json!("viewer"));
+    let id = made.body["id"].as_str().ok_or("id")?.to_string();
+
+    for bad in ["https://example.com/reports/profit-loss", "/users", "/reports/profit-loss?from=<x>", "/reports/saved"]
+    {
+        let r = app.call(Method::POST, path, Some(&admin), Some(json!({"name": "x", "path": bad}))).await?;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let unnamed =
+        app.call(Method::POST, path, Some(&admin), Some(json!({"name": "  ", "path": "/reports/ar-aging"}))).await?;
+    assert_eq!(unnamed.status, StatusCode::BAD_REQUEST);
+
+    // The admin sees the viewer's report; the list is shared.
+    let other = app
+        .call(Method::POST, path, Some(&admin), Some(json!({"name": "Ageing", "path": "/reports/ar-aging"})))
+        .await?;
+    let other_id = other.body["id"].as_str().ok_or("id")?.to_string();
+    let list = app.call(Method::GET, path, Some(&admin), None).await?;
+    assert_eq!(list.body.as_array().map(Vec::len), Some(2));
+
+    // The viewer can't delete the admin's report; the admin can delete the viewer's.
+    let no = app.call(Method::DELETE, &format!("{path}/{other_id}"), Some(&viewer), None).await?;
+    assert_eq!(no.status, StatusCode::FORBIDDEN);
+    let yes = app.call(Method::DELETE, &format!("{path}/{id}"), Some(&admin), None).await?;
+    assert_eq!(yes.status, StatusCode::OK);
+    let gone = app.call(Method::DELETE, &format!("{path}/{id}"), Some(&admin), None).await?;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+
+    let logged: Vec<String> = sqlx::query_scalar(
+        r#"SELECT "action" FROM "audit_logs" WHERE "action" LIKE '%saved report%' OR "action" = 'Saved a report'"#,
+    )
+    .fetch_all(app.db.read())
+    .await?;
+    assert!(
+        logged.iter().any(|a| a == "Saved a report") && logged.iter().any(|a| a == "Deleted a saved report"),
+        "{logged:?}"
+    );
+
+    // Without `reports`, the list is closed.
+    let role = app
+        .call(Method::POST, "/api/roles", Some(&admin), Some(json!({"name": "NoReports", "permissions": ["invoices"]})))
+        .await?;
+    let role_id = role.body["id"].as_str().ok_or("role")?.to_string();
+    let viewer_id: String =
+        sqlx::query_scalar(r#"SELECT "id" FROM "users" WHERE "username"='viewer'"#).fetch_one(app.db.read()).await?;
+    app.call(Method::PATCH, &format!("/api/users/{viewer_id}"), Some(&admin), Some(json!({"roleId": role_id}))).await?;
+    let denied = app.call(Method::GET, path, Some(&viewer), None).await?;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
 // ── W4: employees, photos, documents, salaries ──────────────────────────────
 
 const BOUNDARY: &str = "----w4testboundary";
@@ -3870,7 +3940,10 @@ async fn us_payroll_settings_w4_and_preview_through_the_api() -> TestResult {
     let r = preview(json!({"employeeId": emp[2]})).await?;
     assert_eq!(r.body["message"], json!("Add the US pay and Form W-4 details for Employee US-003 first"));
     let r = preview(json!({"employeeId": emp[0], "payDate": "2025-12-31"})).await?;
-    assert_eq!(r.body["message"], json!("US payroll tax tables for 2025 are not set up yet"));
+    assert_eq!(
+        r.body["message"],
+        json!("Tabrix has no 2025 federal withholding tables yet. Update Tabrix before running 2025 payroll.")
+    );
     assert_eq!(preview(json!({"employeeId": "nope"})).await?.status, StatusCode::BAD_REQUEST);
     assert_eq!(preview(json!({"employeeId": emp[0], "gross": -5})).await?.status, StatusCode::BAD_REQUEST);
     assert_eq!(preview(json!({"employeeId": emp[0], "gross": 1500})).await?.body["gross"], json!(1500));
@@ -3914,9 +3987,23 @@ async fn us_company(app: &App, admin: &str, extra: Value) -> Result<String, Box<
     );
     let r = app.call(Method::PATCH, "/api/payroll/us/settings", Some(admin), Some(body)).await?;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    us_safeguards_accepted(app, admin).await?;
     let accounts = app.call(Method::GET, "/api/accounts", Some(admin), None).await?;
     let cash = accounts.body.as_array().and_then(|a| a.iter().find(|a| a["code"] == "1000")).ok_or("1000")?;
     Ok(id_of(cash))
+}
+
+/// D85: the administrator accepts the 2026 US payroll notice and confirms the unemployment
+/// figures Tabrix marks unverified (Texas is the test company's state).
+async fn us_safeguards_accepted(app: &App, admin: &str) -> TestResult {
+    let r = app.call(Method::POST, "/api/payroll/us/acknowledgement/2026", Some(admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    for st in ["MI", "RI", "SC", "TX", "UT", "VA"] {
+        let url = format!("/api/payroll/us/confirmations/suta/{st}/2026");
+        let r = app.call(Method::POST, &url, Some(admin), None).await?;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    }
+    Ok(())
 }
 
 async fn us_employee(
@@ -3935,9 +4022,9 @@ async fn us_employee(
     Ok(id)
 }
 
-/// D83: payroll paid before TallyCheck. Texas (no state income tax), biweekly, SUTA $9,000 base.
+/// D83: payroll paid before Tabrix. Texas (no state income tax), biweekly, SUTA $9,000 base.
 /// A US-201, salary $52,000 → gross 2,000.00, federal 156.15 (as in the run test below).
-/// Before TallyCheck: 2026-09-25 gross 183,500 (FIT 30,000; SS 11,377.00; Medicare 2,660.75),
+/// Before Tabrix: 2026-09-25 gross 183,500 (FIT 30,000; SS 11,377.00; Medicare 2,660.75),
 /// 2026-10-16 gross 500 (FIT 50; SS 31.00; Medicare 7.25). Worked out by the server: SS wages
 /// 183,500 then 500 (base 184,500), FUTA wages 7,000 then 0, SUTA wages 9,000 then 0.
 /// The pay run on 2026-11-06: SS wages only 500 left → SS 31.00 each; FUTA and SUTA 0;
@@ -4012,15 +4099,13 @@ async fn us_payroll_before_tallycheck_counts_towards_limits_and_forms() -> TestR
     let posted = app.call(Method::POST, &format!("{run_url}/post"), Some(&admin), None).await?;
     assert!(posted.status.is_success(), "{}", posted.body);
 
-    // Nothing can be dated on or after the employee's first TallyCheck pay run.
+    // Nothing can be dated on or after the employee's first Tabrix pay run.
     let late = json!({"employeeId": a, "payDate": "2026-11-06", "gross": 10});
     let r = app.call(Method::POST, prior, Some(&admin), Some(late)).await?;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(
         r.body["message"],
-        json!(
-            "Payroll before TallyCheck must be dated before this employee's first pay run in TallyCheck (2026-11-06)"
-        )
+        json!("Payroll before Tabrix must be dated before this employee's first pay run in Tabrix (2026-11-06)")
     );
 
     let w2 = app.call(Method::GET, "/api/payroll/us/reports/w2?year=2026", Some(&admin), None).await?;
@@ -4042,7 +4127,7 @@ async fn us_payroll_before_tallycheck_counts_towards_limits_and_forms() -> TestR
     assert_eq!((b["line5a"]["wages"].clone(), b["line5a"]["tax"].clone()), (json!(1000), json!(124)));
     assert_eq!((b["line5c"]["wages"].clone(), b["line5c"]["tax"].clone()), (json!(2500), json!(72.5)));
     assert_eq!((b["line6"].clone(), b["line7"].clone(), b["line13"].clone()), (json!(402.65), json!(0), json!(126.5)));
-    assert_eq!(b["payRuns"], json!(1), "payroll before TallyCheck is not a pay run");
+    assert_eq!(b["payRuns"], json!(1), "payroll before Tabrix is not a pay run");
     let f940 = app.call(Method::GET, "/api/payroll/us/reports/940?year=2026", Some(&admin), None).await?;
     assert_eq!(
         (
@@ -4059,7 +4144,7 @@ async fn us_payroll_before_tallycheck_counts_towards_limits_and_forms() -> TestR
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     let log = app.call(Method::GET, "/api/audit-logs?limit=50", Some(&admin), None).await?;
     let text = log.body.to_string();
-    assert!(text.contains("Entered payroll from before TallyCheck"), "{text}");
+    assert!(text.contains("Entered payroll from before Tabrix"), "{text}");
     assert!(text.contains("Posted a US pay run to the ledger"), "{text}");
     Ok(())
 }
@@ -4175,7 +4260,7 @@ async fn us_pay_runs_post_pay_deposit_and_void() -> TestResult {
         ),
         (
             json!({"periodStart": "2027-01-01", "periodEnd": "2027-01-14", "payDate": "2027-01-15"}),
-            "US payroll tax tables for 2027 are not set up yet",
+            "Tabrix has no 2027 federal withholding tables yet. Update Tabrix before running 2027 payroll.",
         ),
     ] {
         assert_eq!(app.call(Method::POST, runs, Some(&admin), Some(body)).await?.body["message"], json!(message));
@@ -4284,6 +4369,108 @@ async fn us_pay_runs_post_pay_deposit_and_void() -> TestResult {
 
 /// D72 / N8: a US company does not see the untouched Sri Lankan payroll accounts, the staff loan
 /// and staff deduction accounts included; they come back with Sri Lankan payroll.
+/// D85 safeguards: a year without federal tables is refused, an Administrator accepts the yearly
+/// notice before pay runs, and an unverified built-in figure (Texas unemployment) is confirmed
+/// against the company's notice before posting.
+#[tokio::test]
+async fn us_payroll_safeguards() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let clerk = app.signed_in("clerk", "Accountant").await?;
+    let runs = "/api/payroll/us/runs";
+    let period = json!({"periodStart": "2026-10-19", "periodEnd": "2026-11-01", "payDate": "2026-11-06"});
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    use_usd(&app, &admin).await?;
+    let body =
+        json!({"country": "US", "state": "TX", "sutaRate": 2.7, "sutaWageBase": 9000, "payFrequency": "BIWEEKLY"});
+    let r = app.call(Method::PATCH, "/api/payroll/us/settings", Some(&admin), Some(body)).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let emp = us_employee(
+        &app,
+        &admin,
+        "US-201",
+        json!({}),
+        json!({"workState": "TX", "payType": "SALARY", "annualSalary": 52000}),
+    )
+    .await?;
+
+    // Nothing accepted yet: the status lists the draft notice and the unverified figures.
+    let st = app.call(Method::GET, "/api/payroll/us/safeguards", Some(&clerk), None).await?;
+    assert_eq!(st.status, StatusCode::OK, "{}", st.body);
+    assert_eq!(st.body["accepted"], json!({}));
+    assert_eq!(st.body["taxYears"], json!([2026]));
+    assert!(st.body["notice"]["text"].as_str().is_some_and(|t| t.starts_with("DRAFT — FOR LEGAL REVIEW")));
+    let unverified = st.body["unverified"]["unemployment"].to_string();
+    assert!(unverified.contains("\"TX\""), "{unverified}");
+    assert!(st.body["unverified"]["localities"].to_string().contains("DENVER"), "{}", st.body);
+
+    // A pay run waits for the notice, which only an Administrator can accept.
+    let r = app.call(Method::POST, runs, Some(&admin), Some(period.clone())).await?;
+    assert_eq!(
+        r.body["message"],
+        json!("An administrator must accept the US payroll notice for 2026 (US payroll → Before you run payroll) before 2026 pay runs can be made or posted")
+    );
+    let r = app.call(Method::POST, "/api/payroll/us/acknowledgement/2026", Some(&clerk), None).await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = app.call(Method::POST, "/api/payroll/us/acknowledgement/2026", Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["accepted"]["2026"]["username"], json!("boss"));
+    assert!(r.body["accepted"]["2026"]["acceptedAt"].is_string());
+
+    // Texas' built-in unemployment figures are unverified: posting waits for the confirmation.
+    let r = app.call(Method::POST, runs, Some(&clerk), Some(period.clone())).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let run_url = format!("{runs}/{}", id_of(&r.body));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&clerk), None).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(
+        r.body["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("Texas's built-in unemployment figures couldn't be checked")),
+        "{}",
+        r.body
+    );
+    for (url, status) in [
+        ("/api/payroll/us/confirmations/nope/TX/2026", StatusCode::BAD_REQUEST),
+        ("/api/payroll/us/confirmations/suta/XX/2026", StatusCode::BAD_REQUEST),
+        ("/api/payroll/us/confirmations/local/NOWHERE/2026", StatusCode::NOT_FOUND),
+        ("/api/payroll/us/confirmations/suta/TX/soon", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(app.call(Method::POST, url, Some(&clerk), None).await?.status, status, "{url}");
+    }
+    let r = app.call(Method::POST, "/api/payroll/us/confirmations/suta/tx/2026", Some(&clerk), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["confirmations"]["suta:TX:2026"]["username"], json!("clerk"));
+    let r = app.call(Method::POST, &format!("{run_url}/post"), Some(&clerk), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["status"], json!("POSTED"));
+
+    // 2027: no federal tables in this version, so making, previewing and paying in 2027 are refused.
+    let no_2027 =
+        json!("Tabrix has no 2027 federal withholding tables yet. Update Tabrix before running 2027 payroll.");
+    let p2027 = json!({"periodStart": "2026-12-28", "periodEnd": "2027-01-10", "payDate": "2027-01-15"});
+    assert_eq!(app.call(Method::POST, runs, Some(&admin), Some(p2027)).await?.body["message"], no_2027);
+    let r = app
+        .call(
+            Method::POST,
+            "/api/payroll/us/preview",
+            Some(&admin),
+            Some(json!({"employeeId": emp, "payDate": "2027-01-15"})),
+        )
+        .await?;
+    assert_eq!(r.body["message"], no_2027);
+
+    // The activity log names who accepted and confirmed what.
+    let log = app.call(Method::GET, "/api/audit-logs?limit=50", Some(&admin), None).await?;
+    let text = log.body.to_string();
+    assert!(text.contains("Accepted the US payroll notice for 2026"), "{text}");
+    assert!(
+        text.contains("Confirmed the 2026 unemployment rate and wage base for TX against the company's notice"),
+        "{text}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn us_payroll_switches_off_the_sri_lankan_accounts() -> TestResult {
     let app = App::new().await?;
@@ -4371,6 +4558,7 @@ async fn us_payroll_accounts_are_chosen_not_taken_over() -> TestResult {
     assert_eq!(role("federalIncomeTax")["code"], json!("2305"));
     assert_eq!(role("socialSecurity")["code"], json!("2310"));
     assert_eq!(role("salariesPayable")["code"], json!("2200"));
+    us_safeguards_accepted(&app, &admin).await?;
 
     us_employee(
         &app,
@@ -4726,7 +4914,7 @@ async fn updates_are_for_a_local_administrator_and_need_the_desktop_app() -> Tes
     );
     let r = app.local(Method::POST, "/api/system/update/install", &admin, None).await?;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    assert_eq!(r.body["message"], json!("Updates are installed from the TallyCheck desktop app"));
+    assert_eq!(r.body["message"], json!("Updates are installed from the Tabrix desktop app"));
     Ok(())
 }
 
@@ -4743,7 +4931,7 @@ impl api_server::updates::Updater for FakeStore {
     fn install(&self) -> api_server::updates::UpdateFuture<api_server::updates::UpdateInfo> {
         let found = self.0;
         Box::pin(async move {
-            let v = found.ok_or_else(|| "TallyCheck is up to date.".to_string())?;
+            let v = found.ok_or_else(|| "Tabrix is up to date.".to_string())?;
             Ok(api_server::updates::UpdateInfo { version: v.into(), notes: None, date: None })
         })
     }
@@ -4785,14 +4973,14 @@ async fn store_builds_update_through_the_store() -> TestResult {
     assert_eq!(r.body["available"], Value::Null);
     let r = app.local(Method::POST, "/api/system/update/install", &admin, None).await?;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    assert_eq!(r.body["message"], json!("TallyCheck is up to date."));
+    assert_eq!(r.body["message"], json!("Tabrix is up to date."));
 
     let app = App::with_store(None).await?;
     let admin = app.signed_in("boss", "Admin").await?;
     let r = app.local(Method::GET, "/api/system/update", &admin, None).await?;
     assert_eq!(r.body["supported"], json!(false));
     let r = app.local(Method::POST, "/api/system/update/install", &admin, None).await?;
-    assert_eq!(r.body["message"], json!("This copy of TallyCheck is updated by its app store"));
+    assert_eq!(r.body["message"], json!("This copy of Tabrix is updated by its app store"));
     Ok(())
 }
 
@@ -6403,7 +6591,7 @@ async fn automatic_backups_every_n_days_and_the_folder_window() -> TestResult {
     assert_nest_error(
         &pick,
         400,
-        json!("Choosing a folder works in the TallyCheck desktop app; type the folder instead"),
+        json!("Choosing a folder works in the Tabrix desktop app; type the folder instead"),
         "/api/system/backup/choose-folder",
     );
     let accountant = app.signed_in("acc1", "Accountant").await?;
@@ -7188,5 +7376,328 @@ async fn switching_backups_on_makes_the_first_copy() -> TestResult {
     // Saving again while on does not make another copy.
     let again = app.local(Method::PUT, "/api/system/backup/settings", &admin, Some(json!({"keep": 7}))).await?;
     assert!(again.body.get("firstBackup").is_none(), "{}", again.body);
+    Ok(())
+}
+
+/// D86: the local AI assistant (ported from the AI test copy).
+#[tokio::test]
+async fn assistant_routes_need_sign_in_and_the_model() -> TestResult {
+    let app = App::new().await?;
+    let none = app.call(Method::GET, "/api/assistant", None, None).await?;
+    assert_eq!(none.status, StatusCode::UNAUTHORIZED);
+
+    let admin = app.signed_in("admin", "Admin").await?;
+    let status = app.call(Method::GET, "/api/assistant", Some(&admin), None).await?;
+    assert_eq!(status.status, StatusCode::OK, "{}", status.body);
+    assert_eq!(status.body["installed"], json!(false));
+    assert_eq!(status.body["model"], json!("Tabrix AI"));
+    // The test requests carry no loopback peer address, so this is not "the main PC".
+    assert_eq!(status.body["canManage"], json!(false));
+    let download = app.call(Method::POST, "/api/assistant/model/download", Some(&admin), None).await?;
+    assert_eq!(download.status, StatusCode::FORBIDDEN, "{}", download.body);
+    let remove = app.call(Method::DELETE, "/api/assistant/model", Some(&admin), None).await?;
+    assert_eq!(remove.status, StatusCode::FORBIDDEN);
+
+    // Not asked yet: the app introduces the assistant; the PC check and the specs come along.
+    assert_eq!(status.body["enabled"], Value::Null);
+    assert!(status.body["pc"]["threads"].as_u64().is_some_and(|t| t >= 1), "{}", status.body);
+    assert!(status.body["specs"]["minimum"].as_str().is_some_and(|m| m.contains("8 GB")));
+    // D86: only Tabrix's own trained model is offered, and only the main PC's Administrator
+    // can choose or download it.
+    let ids: Vec<&str> =
+        status.body["models"].as_array().ok_or("models")?.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(ids, vec!["tallycheck-trained"]);
+    assert_eq!(status.body["recommendedModel"], json!("tallycheck-trained"));
+    assert_eq!(status.body["modelId"], json!("tallycheck-trained"));
+    let choose = app
+        .call(Method::PUT, "/api/assistant/model/choose", Some(&admin), Some(json!({"id": "tallycheck-trained"})))
+        .await?;
+    assert_eq!(choose.status, StatusCode::FORBIDDEN);
+    let pref =
+        app.call(Method::PUT, "/api/assistant/preference", Some(&admin), Some(json!({"enabled": false}))).await?;
+    assert_eq!(pref.status, StatusCode::FORBIDDEN, "only an Administrator at the main PC");
+    // Turned off (as the main PC's Administrator would): chats are refused with the reason.
+    let mut tx = app.db.begin().await?;
+    database::settings::upsert(&mut tx, "assistant.enabled", "false").await?;
+    tx.commit().await?;
+    let off = app.call(Method::GET, "/api/assistant", Some(&admin), None).await?;
+    assert_eq!(off.body["enabled"], json!(false));
+    let refused = app
+        .call(
+            Method::POST,
+            "/api/assistant/chat",
+            Some(&admin),
+            Some(json!({"messages": [{"role": "user", "content": "hi"}]})),
+        )
+        .await?;
+    assert!(refused.body["message"].as_str().unwrap_or_default().contains("turned off"), "{}", refused.body);
+    let mut tx = app.db.begin().await?;
+    database::settings::upsert(&mut tx, "assistant.enabled", "true").await?;
+    tx.commit().await?;
+
+    let ask = |content: &str| json!({"messages": [{"role": "user", "content": content}]});
+    let chat = app.call(Method::POST, "/api/assistant/chat", Some(&admin), Some(ask("What is a bill?"))).await?;
+    assert_eq!(chat.status, StatusCode::BAD_REQUEST);
+    assert!(chat.body["message"].as_str().unwrap_or_default().contains("Settings → AI"), "{}", chat.body);
+    let empty = app.call(Method::POST, "/api/assistant/chat", Some(&admin), Some(json!({"messages": []}))).await?;
+    assert_eq!(empty.body["message"], json!("Type a question first"));
+    let bad = app.call(Method::POST, "/api/assistant/chat", Some(&admin), Some(json!({"messages": "hi"}))).await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    // Warming up without a model does nothing and is not an error.
+    let warm = app.call(Method::POST, "/api/assistant/warm", Some(&admin), None).await?;
+    assert_eq!(warm.status, StatusCode::ACCEPTED);
+
+    // Thumbs up / down are kept on this PC; only the main PC's Administrator can export them.
+    let rated = app
+        .call(
+            Method::POST,
+            "/api/assistant/feedback",
+            Some(&admin),
+            Some(json!({"rating": "down", "question": "q", "answer": "a", "lookups": ["Owed to you"]})),
+        )
+        .await?;
+    assert_eq!(rated.status, StatusCode::CREATED, "{}", rated.body);
+    let bad_rating =
+        app.call(Method::POST, "/api/assistant/feedback", Some(&admin), Some(json!({"rating": "meh"}))).await?;
+    assert_eq!(bad_rating.status, StatusCode::BAD_REQUEST);
+    let export = app.call(Method::GET, "/api/assistant/feedback", Some(&admin), None).await?;
+    assert_eq!(export.status, StatusCode::FORBIDDEN, "no loopback peer in these test requests");
+    let saved = std::fs::read_to_string(app._dir.path().join("assistant").join("feedback.jsonl"))?;
+    assert!(saved.contains("\"rating\":\"down\"") && !saved.contains("admin"), "{saved}");
+
+    // Questions are not written to the activity log.
+    let logged: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "audit_logs" WHERE "path" LIKE '/api/assistant%'"#)
+        .fetch_one(app.db.read())
+        .await?;
+    assert_eq!(logged, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn assistant_lookups_read_the_books_as_the_person_asking() -> TestResult {
+    use assistant::Tools;
+    let app = App::new().await?;
+    let admin = app.signed_in("admin", "Admin").await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let id_of = |code: &str| -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(accounts.body.as_array().ok_or("accounts")?.iter().find(|a| a["code"] == code).ok_or("code")?["id"].clone())
+    };
+    let (revenue, expense) = (id_of("4000")?, id_of("6000")?);
+    let cust = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": "Lanka Traders"}))).await?;
+    let inv = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&admin),
+            Some(json!({"customerId": cust.body["id"], "date": "2026-01-10", "paymentTerms": "NET_30",
+                "lines": [{"description": "Tea", "quantity": 10, "unitPrice": 12000, "accountId": revenue}]})),
+        )
+        .await?;
+    let id = inv.body["id"].as_str().ok_or("inv")?.to_string();
+    app.call(Method::PATCH, &format!("/api/invoices/{id}/status"), Some(&admin), Some(json!({"status": "POSTED"})))
+        .await?;
+    let vendor = app.call(Method::POST, "/api/vendors", Some(&admin), Some(json!({"name": "Dialog Axiata"}))).await?;
+    let bill = app
+        .call(
+            Method::POST,
+            "/api/bills",
+            Some(&admin),
+            Some(json!({"vendorId": vendor.body["id"], "date": "2026-01-12",
+                "lines": [{"description": "Phone", "quantity": 1, "unitPrice": 4350.75, "accountId": expense}]})),
+        )
+        .await?;
+    let bill_id = bill.body["id"].as_str().ok_or("bill")?.to_string();
+    app.call(Method::POST, &format!("/api/bills/{bill_id}/post"), Some(&admin), None).await?;
+
+    let files = documents::FileStore::new(
+        app._dir.path().join("files"),
+        documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
+    );
+    let state =
+        AppState::new(app.db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, false, 47800);
+    let user_of = |name: &str| {
+        let db = app.db.clone();
+        let name = name.to_string();
+        async move {
+            let id: String = sqlx::query_scalar(r#"SELECT "id" FROM "users" WHERE "username" = ?1"#)
+                .bind(name)
+                .fetch_one(db.read())
+                .await?;
+            auth::users::get_by_id(&db, &id).await?.ok_or_else(|| AppError::internal("user"))
+        }
+    };
+    // What the person typed in the chat: card details must come from these words.
+    let asked =
+        vec!["Add customer Silva Stores, phone 0771234567".to_string(), "add vendor X email not-an-email".to_string()];
+    let tools = api_server::assistant_tools::BookTools { state: state.clone(), user: user_of("admin").await?, asked };
+
+    // The exact figures are in the table; the model's text has no amounts, so it cannot mistype one.
+    let owed = tools.run("customer_balances", &json!({})).await;
+    assert!(
+        owed.for_model.contains("Customers owe the amount shown below in total on 1 unpaid invoice(s)")
+            && owed.for_model.contains("Lanka Traders owes us: 1 unpaid invoice(s)")
+            && owed.for_model.contains("1 of them overdue")
+            && !owed.for_model.contains("120,000.00"),
+        "{}",
+        owed.for_model
+    );
+    let card = owed.card.ok_or("card")?;
+    assert_eq!(card.rows, vec![vec!["Lanka Traders", "1", "120,000.00", "120,000.00"]]);
+    assert_eq!(card.link, Some(("Open AR Aging".into(), "/reports/ar-aging".into())));
+
+    // The model asked the vendor side about a customer: the customer's invoices come back.
+    let wrong_side = tools.run("vendor_balances", &json!({"vendor": "lanka"})).await;
+    assert_eq!(wrong_side.card.ok_or("card")?.note, Some("Total 120,000.00".to_string()));
+    let all = tools.run("customer_balances", &json!({"customer": "all"})).await;
+    assert!(all.for_model.starts_with("Customers owe"), "{}", all.for_model);
+    let nobody = tools.run("customer_balances", &json!({"customer": "Nobody Ltd"})).await;
+    assert!(nobody.for_model.starts_with("No unpaid invoices"), "{}", nobody.for_model);
+
+    let owe = tools.run("vendor_balances", &json!({})).await;
+    assert!(owe.card.ok_or("card")?.note.is_some_and(|n| n.contains("4,350.75")));
+    let pl = tools.run("profit_and_loss", &json!({"period": "this_year"})).await;
+    assert!(pl.for_model.starts_with("The period made a PROFIT."), "{}", pl.for_model);
+    let pl_rows = pl.card.ok_or("card")?.rows;
+    assert!(pl_rows.contains(&vec!["Income".to_string(), "120,000.00".to_string()]), "{pl_rows:?}");
+    assert!(pl_rows.contains(&vec!["Expenses".to_string(), "4,350.75".to_string()]), "{pl_rows:?}");
+    assert!(pl_rows.contains(&vec!["Net profit".to_string(), "115,649.25".to_string()]), "{pl_rows:?}");
+    let bank = tools.run("bank_balances", &json!({})).await;
+    assert!(bank.card.ok_or("card")?.rows.contains(&vec!["1000 Cash".to_string(), "0.00".to_string()]));
+    // How-to guides answer by themselves, with a button to the screen.
+    let guide = tools.run("how_to", &json!({"topic": "import_bank_statement"})).await;
+    assert_eq!(guide.final_text.as_deref(), Some("Here are the steps to import a bank statement:"));
+    assert_eq!(guide.card.ok_or("card")?.link.map(|l| l.1), Some("/import".to_string()));
+    let lines = tools.run("bank_lines_to_review", &json!({})).await;
+    assert!(lines.for_model.contains("nothing is waiting"), "{}", lines.for_model);
+    let unknown = tools.run("delete_everything", &json!({})).await;
+    assert!(unknown.for_model.contains("no tool called"), "{}", unknown.for_model);
+
+    // More lookups (#8): the figures in their tables match the books.
+    let by_customer = tools.run("sales_by_customer", &json!({"period": "this_year"})).await;
+    assert_eq!(by_customer.card.ok_or("card")?.rows, vec![vec!["Lanka Traders", "1", "120,000.00"]]);
+    let by_product = tools.run("sales_by_product", &json!({"period": "this_year"})).await;
+    assert_eq!(by_product.card.ok_or("card")?.rows, vec![vec!["Tea", "10", "120,000.00"]]);
+    let trend = tools.run("monthly_trend", &json!({"months": 6})).await;
+    assert_eq!(trend.card.ok_or("card")?.rows.len(), 6);
+    let found = tools.run("find_documents", &json!({"kind": "invoice", "number": "INV-0001"})).await;
+    let found_rows = found.card.ok_or("card")?.rows;
+    assert_eq!((found_rows.len(), found_rows[0][0].as_str(), found_rows[0][4].as_str()), (1, "INV-0001", "120,000.00"));
+    let drafts = tools.run("find_documents", &json!({"kind": "bill", "status": "draft"})).await;
+    assert!(drafts.for_model.starts_with("No bills match"), "{}", drafts.for_model);
+    let flow = tools.run("cash_flow", &json!({"period": "this_year"})).await;
+    assert!(flow.card.ok_or("card")?.rows.iter().any(|r| r[0] == "Net change"));
+    let compared = tools.run("compare_profit", &json!({"period": "this_year"})).await;
+    assert!(
+        compared.for_model.starts_with("Profit for this financial year so far is BETTER"),
+        "{}",
+        compared.for_model
+    );
+    assert!(!compared.for_model.contains("115,649.25"), "amounts are kept for the table only");
+
+    // Customers and vendors are listed; a new one is only prepared, never saved by the lookup.
+    let listed = tools.run("list_customers", &json!({})).await;
+    assert!(listed.for_model.starts_with("1 active customer(s): Lanka Traders"), "{}", listed.for_model);
+    let prep = tools.run("prepare_new_customer", &json!({"name": "Silva Stores", "phone": "0771234567"})).await;
+    assert!(prep.for_model.contains("NOTHING IS SAVED YET"), "{}", prep.for_model);
+    let action = prep.card.ok_or("card")?.action.ok_or("action")?;
+    assert_eq!((action.path.as_str(), action.label.as_str()), ("/customers", "Add customer"));
+    assert_eq!(action.body, json!({"name": "Silva Stores", "phone": "0771234567"}));
+    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "customers""#).fetch_one(app.db.read()).await?;
+    assert_eq!(count, 1, "preparing must not save");
+    // The card's button sends the normal request with the person's sign-in.
+    let saved = app.call(Method::POST, "/api/customers", Some(&admin), Some(action.body)).await?;
+    assert_eq!(saved.status, StatusCode::CREATED);
+    let again = tools.run("prepare_new_customer", &json!({"name": "silva stores"})).await;
+    assert!(again.for_model.contains("already exists"), "{}", again.for_model);
+    let bad = tools.run("prepare_new_vendor", &json!({"name": "X", "email": "not-an-email"})).await;
+    assert!(bad.for_model.contains("cannot be saved") && bad.card.is_none(), "{}", bad.for_model);
+    let nameless = tools.run("prepare_new_vendor", &json!({})).await;
+    assert!(nameless.for_model.contains("name") && nameless.card.is_none(), "{}", nameless.for_model);
+
+    // Someone without the Reports permission is refused, and is told why.
+    let role = app
+        .call(
+            Method::POST,
+            "/api/roles",
+            Some(&admin),
+            Some(json!({"name": "Sales clerk", "permissions": ["invoices"]})),
+        )
+        .await?;
+    assert_eq!(role.status, StatusCode::CREATED, "{}", role.body);
+    let clerk_token = app.signed_in("clerk", "Sales clerk").await?;
+    let clerk = api_server::assistant_tools::BookTools {
+        state: state.clone(),
+        user: user_of("clerk").await?,
+        asked: vec!["add vendor Y".into()],
+    };
+    // Without `invoices:all` the clerk finds only their own invoices, as on the Invoices screen.
+    let none_yet = clerk.run("find_documents", &json!({"kind": "invoice"})).await;
+    assert!(none_yet.for_model.starts_with("No invoices match") && none_yet.card.is_none(), "{}", none_yet.for_model);
+    let own = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&clerk_token),
+            Some(json!({"customerId": cust.body["id"], "date": "2026-01-15",
+                "lines": [{"description": "Cups", "quantity": 1, "unitPrice": 500, "accountId": revenue}]})),
+        )
+        .await?;
+    assert_eq!(own.status, StatusCode::CREATED, "{}", own.body);
+    let mine = clerk.run("find_documents", &json!({"kind": "invoice"})).await;
+    let mine_rows = mine.card.ok_or("card")?.rows;
+    assert_eq!((mine_rows.len(), mine_rows[0][4].as_str()), (1, "500.00"), "{mine_rows:?}");
+    let everyone = tools.run("find_documents", &json!({"kind": "invoice"})).await;
+    assert_eq!(everyone.card.ok_or("card")?.rows.len(), 2, "an administrator sees every invoice");
+    let refused = clerk.run("customer_balances", &json!({})).await;
+    assert!(
+        refused.for_model.contains("needs the \"reports\" permission") && refused.card.is_none(),
+        "{}",
+        refused.for_model
+    );
+    let no_vendors = clerk.run("prepare_new_vendor", &json!({"name": "Y"})).await;
+    assert!(no_vendors.for_model.contains("needs the \"vendors\" permission"), "{}", no_vendors.for_model);
+    Ok(())
+}
+
+/// D87 (web change C1): an employee's country and identification type. The type must be one the
+/// country uses, checked on the merged record; a number without a type is still accepted.
+#[tokio::test]
+async fn employee_country_and_identification() -> TestResult {
+    let app = App::new().await?;
+    let admin = app.signed_in("boss", "Admin").await?;
+    let create = |body: Value| app.call(Method::POST, "/api/employees", Some(&admin), Some(body));
+    let r = create(
+        json!({"employeeId": "E-1", "name": "Anna", "country": "US", "idType": "SSN", "nationalId": "123-45-6789"}),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!((r.body["country"].clone(), r.body["idType"].clone()), (json!("US"), json!("SSN")));
+    let id = id_of(&r.body);
+    let url = format!("/api/employees/{id}");
+
+    // A type the country doesn't use, a type without a country, bad codes.
+    let r = create(json!({"employeeId": "E-2", "name": "Bo", "country": "LK", "idType": "SSN"})).await?;
+    assert_eq!(r.body["message"], json!("idType SSN is not available for country LK"));
+    let r = create(json!({"employeeId": "E-2", "name": "Bo", "idType": "SSN"})).await?;
+    assert_eq!(r.body["message"], json!("idType SSN needs a country"));
+    let r = create(json!({"employeeId": "E-2", "name": "Bo", "country": "lk"})).await?;
+    assert_eq!(r.body["message"], json!(["country must be a 2-letter country code, e.g. LK or US"]));
+    let r = create(json!({"employeeId": "E-2", "name": "Bo", "country": "LK", "idType": "VOTER"})).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Any other country takes the general list; a number alone is still fine.
+    let r = create(json!({"employeeId": "E-3", "name": "Chloe", "country": "FR", "idType": "PASSPORT"})).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let r = create(json!({"employeeId": "E-4", "name": "Dev", "nationalId": "199012345678"})).await?;
+    assert_eq!((r.status, r.body["idType"].clone()), (StatusCode::CREATED, Value::Null));
+
+    // Changing only the country is refused while the old type doesn't fit; both together work.
+    let r = app.call(Method::PATCH, &url, Some(&admin), Some(json!({"country": "LK"}))).await?;
+    assert_eq!(r.body["message"], json!("idType SSN is not available for country LK"));
+    let r = app.call(Method::PATCH, &url, Some(&admin), Some(json!({"country": "LK", "idType": "NIC"}))).await?;
+    assert_eq!((r.status, r.body["idType"].clone()), (StatusCode::OK, json!("NIC")));
+    // Null clears both.
+    let r = app.call(Method::PATCH, &url, Some(&admin), Some(json!({"country": null, "idType": null}))).await?;
+    assert_eq!((r.body["country"].clone(), r.body["idType"].clone()), (Value::Null, Value::Null));
     Ok(())
 }

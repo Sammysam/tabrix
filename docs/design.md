@@ -25,19 +25,35 @@ No Node/NestJS/PostgreSQL/Docker/cloud dependency at runtime. Node is a dev-time
 
 ### Crates (no cycles; arrows = "depends on")
 
-- `app-core` — config, errors (Nest-compatible shape), money, time, ids, permission keys,
-  DPAPI secret storage. Depends on nothing internal.
+- `app-core` — config, errors (Nest-compatible shape), money, time, ids, permission keys, secret
+  storage (Windows DPAPI; on macOS AES-256-GCM under a key in the login Keychain, D53). Depends on
+  nothing internal.
 - `database` — SQLite pools, pragmas, migrations, settings repository. → app-core
-- `auth` — passwords, JWT, TOTP, login throttle, users & roles services. → database, app-core
+- `auth` — passwords, JWT, TOTP, login throttle, users & roles, recovery keys, session cut-offs.
+  → database, app-core
 - `audit` — audit summariser and log storage. → database, app-core
+- `ledger` (W1) — accounts, journal entries, balances, reconciliation. → database, app-core
+- `operations` (W2) — customers, vendors, invoices, estimates, recurring invoices, bills,
+  expenses, payments, credit/debit notes, tax codes, products and stock, bank lines, imports,
+  conversions (move books in). → ledger, database, app-core
+- `reports` (W3) — profit & loss, balance sheet, trial balance, cash flow, AR/AP ageing, tax
+  return. → ledger, database, app-core
+- `documents` (W4) — encrypted file storage (reference "QBE1" format). → app-core
+- `employees` (W4) — employees, salaries, employee documents. → documents, database, app-core
+- `payroll` (W5) — Sri Lankan payroll (EPF/ETF/PAYE) and US payroll (federal, states, leave
+  programs, unemployment, local taxes, forms, payroll before TallyCheck). → employees, ledger,
+  database, app-core
+- `backup` (W6) — encrypted backups, verify, restore, scheduled backups. → database, app-core
+- `importer` (W6) — one-time import from the reference PostgreSQL database. → payroll, documents,
+  database, app-core
+- `integrations` — Shopify, WooCommerce, PayPal, Stripe connectors. → operations, ledger, audit,
+  database, app-core
+- `mcp` — the Claude connector (`tallycheck-mcp` / `cenango-mcp`), an MCP server over stdio that
+  calls the app's HTTP API with a key; no internal dependencies.
 - `api-server` — Axum router, extractors, validation, handlers, static files, the
-  `accounting-server` binary. → all of the above
-- `src-tauri` — desktop shell. → api-server
-- `ledger` (W1) — accounts, journal entries, balances. → database, app-core
-- `operations` (W2) — customers, vendors, banking, invoices, bills, expenses, payments. → ledger
-- `reports` (W3) — profit & loss, balance sheet, AR/AP ageing. → ledger, database
-- Later waves add: `payroll`, `employees`, `documents`,
-  `reports`, `backup`, `importer`.
+  `accounting-server` binary. → every crate above except `importer` and `mcp`
+- `src-tauri` — desktop shell (window, updates, Store update check, folder picker, Windows sign-in
+  verification). → api-server, app-core
 
 ## 2. Accounting invariants (non-negotiable)
 
@@ -94,7 +110,8 @@ still needed (§9). Never change a formula to make a test pass; report the discr
 
 - Passwords: Argon2id for new hashes; legacy bcrypt hashes verified then rehashed on login.
 - JWT HS256, claims `{sub, username, stage, iat, exp}`; access 8 h, pre-2FA 10 min.
-  The JWT secret is random per installation, stored DPAPI-protected in the data directory.
+  The JWT secret is random per installation, stored protected in the data directory: DPAPI on
+  Windows, AES-256-GCM under a login-Keychain key on macOS (D53).
 - TOTP (SHA-1, 6 digits, 30 s, ±1 step) is **optional per user** (D16,
   2026-10-15). Without it, login returns an `accessToken` straight away; a signed-in user can turn
   it on from the status bar ("Turn on 2FA") or the File menu; once on, every login needs the code. An administrator's
@@ -112,8 +129,8 @@ still needed (§9). Never change a formula to make a test pass; report the discr
 - Encrypted files (W4): reference format `"QBE1" | IV(12) | TAG(16) | ciphertext`,
   AES-256-GCM, raw 32-byte key, fresh random IV per file. Files live under
   `<data_dir>/files/<storage key>` with a `.meta` content-type sidecar (the reference's local
-  driver layout). The key is `secrets/storage-key.dpapi` (DPAPI, current user) and is created
-  on first start. `accounting-server export-storage-key` prints it for an offline recovery
+  driver layout). The key is `secrets/storage-key.dpapi` (DPAPI, current user, on Windows; on
+  macOS the same file name sealed with the Keychain key, D53) and is created on first start. `accounting-server export-storage-key` prints it for an offline recovery
   copy; `import-storage-key` installs one and refuses to replace a different key. Without the
   recovery copy, files cannot be opened after a reinstall or on another PC.
 - Downloads go through the server only, with `Cache-Control: private, no-store`.
@@ -1140,8 +1157,8 @@ recommendations without answering each one individually; revisit any of them on 
   version (`v1.1.1`), which opens **What's new**; the first start after an update on that PC shows
   it once (`frontend/src/lib/whatsNew.ts`, written in the app so it works offline; add each
   release's points there).
-- **D79 US sales tax on purchases is part of the cost** (requested 2026-11-27 after a US CPA's
-  review). A standard tax code says whether tax paid on purchases can be claimed back
+- **D79 US sales tax on purchases is part of the cost** (requested 2026-11-27 after a review by an AI
+  test agent acting as a US CPA). A standard tax code says whether tax paid on purchases can be claimed back
   (`tax_codes."purchaseTaxRecoverable"`, default yes: VAT / GST). When it can't (US sales tax), a
   bill line's, expense's or debit note's tax posts with that document's own account (and a stock
   item's cost), no purchase tax account is needed, and the tax return lists it as "tax paid in
@@ -1156,7 +1173,7 @@ recommendations without answering each one individually; revisit any of them on 
   alone reads the ledger, transaction details and account activity. Migration `20261127000008`
   gives `ledger:post` to every role that had `ledger`, except Viewer. The screens hide those
   actions without it.
-- **D81 Other fixes from the US CPA review** (2026-11-27). Credit / debit notes start with a tax
+- **D81 Other fixes from the US accounting review** (an AI test agent acting as a CPA) (2026-11-27). Credit / debit notes start with a tax
   code only when every line of the document has that code. Quick start numbers new accounts by
   kind with a subtype (bank 10xx, stock 12xx, deposits 14xx, other assets 15xx `fixed_asset`,
   cards / overdrafts 21xx, loans 27xx `long_term_liability`; conversions accept `subtype`), and
@@ -1172,7 +1189,7 @@ recommendations without answering each one individually; revisit any of them on 
   unknown addresses such as /invoices/new open their list. Not built (features, not fixes):
   payroll year-to-date figures from before TallyCheck, 1099s, cash-basis reports, sales tax by
   jurisdiction, check / vendor invoice numbers, SSN and address on employees.
-- **D82 Follow-ups from the CPA re-test** (requested 2026-11-27). The expense form says whether
+- **D82 Follow-ups from the accounting re-test** (the same AI test agent) (requested 2026-11-27). The expense form says whether
   the tax stays in the cost (D79) or is claimed back. Every browser confirm() / alert() is replaced
   by the app's own window (`lib/confirm.ts` `askConfirm`, shown by `ConfirmHost`; UI test scripts
   answer it with `window.__tcAutoConfirm = true`) and corner messages. List screens open only for
@@ -1187,7 +1204,7 @@ recommendations without answering each one individually; revisit any of them on 
   accounts (D72). The tax-account link names only what it adds; the chart shows account kinds in
   words; the dashboard's year start and the expense form follow the company date style; the expense
   form starts on today and labels its fields.
-- **D83 US payroll paid before TallyCheck** (requested 2026-11-27, item M5 of the US CPA review).
+- **D83 US payroll paid before TallyCheck** (requested 2026-11-27, item M5 of the AI test agent's US accounting review).
   Table `us_payroll_prior` (`payroll::us_prior`): one row per employee and pay date (or a month's
   or quarter's total) with the previous provider's figures — gross, 401(k), section 125, federal
   income tax wages and tax, social security and Medicare wages and both shares, Additional
@@ -1220,6 +1237,165 @@ recommendations without answering each one individually; revisit any of them on 
   each user's email (or "No email yet") with Add / Change email, and New user asks for the email
   with an optional username. Existing users keep signing in with their usernames until an email is
   added.
+
+- **D85 US payroll safeguards** (requested 2026-11-30 to reduce the legal exposure of US payroll
+  mistakes). **Year guard:** a pay date in a year without built-in federal tables is refused when a
+  run is made, previewed or posted ("TallyCheck has no 2027 federal withholding tables yet. Update
+  TallyCheck before running 2027 payroll."); a "payroll before TallyCheck" row takes the social
+  security wage base of its own year (refused without that year's tables unless the wages are
+  given). Built-in state rules (`us_state_packs::built_in`), leave / disability / employee
+  unemployment programs (`us_leave::programs_in`) and local formulas (`us_local::formula_covers`)
+  cover pay dates from their `from` date to the end of that calendar year, never a later year: a
+  state falls back to the company's own rule or posting waits (as before); a leave program the
+  state has without that year's figures is refused unless it is switched off for the state or the
+  employee is exempt; a local formula of another year is refused. The US payroll screens show a
+  banner from 1 December while the next year's tables are missing, and a red one during a year
+  without them. **Unverified figures:** a pay run can't be posted while it uses a state whose
+  built-in unemployment default is marked unverified (Michigan, Rhode Island, South Carolina,
+  Texas, Utah, Virginia) or a locality marked "to be checked" (Denver OPT, Kansas City, St. Louis,
+  TriMet, Lane Transit, Oregon statewide transit, Saginaw, Springfield) until someone with the
+  `payroll` right confirms it for that year against the company's own notice; from 2027 every
+  unemployment state's rate and wage base and every non-formula locality the company holds needs
+  that confirmation each year (2026 runs are unchanged apart from the unverified figures). The
+  warnings appear where the figures are filled in (state registration, locality catalogue), listed
+  (registrations, localities) and on the "Before you run payroll" panel. **Notice:** before the
+  first US pay run of each year (making or posting one) an Administrator ticks a notice (draft
+  wording, marked DRAFT — FOR LEGAL REVIEW: figures from published tables; the employer remains
+  responsible for withholding, deposits and filings; check with a payroll professional; TallyCheck
+  does not file or pay). Settings `payroll.us.acknowledgement` (per year: wording version, user,
+  time; a new wording version must be accepted again) and `payroll.us.confirmations`
+  (`kind:code:year` → user, time); no migration. Routes (`payroll`): `GET /payroll/us/safeguards`
+  (notice, acceptances, confirmations, what the company's setup needs per tax year, unverified
+  built-in figures), `POST /payroll/us/acknowledgement/{year}` (Administrator only, else 403),
+  `POST /payroll/us/confirmations/{suta|local}/{code}/{year}`. Activity log: "Accepted the US
+  payroll notice for 2026", "Confirmed the 2026 unemployment rate and wage base for TX against the
+  company's notice". The 941 / 940 / W-2 / state form screens end with "Figures for your filing —
+  check before you file." A draft end-user licence for the Store builds is in `EULA.md` (DRAFT —
+  FOR LEGAL REVIEW, not shown in the app yet). The "US CPA review" (D79–D83) was carried out by an
+  AI test agent acting as a CPA, not by a licensed CPA, and must never be presented as one.
+
+- **D86 Local AI assistant** (requested 2026-12-01; ported from the "TallyCheck AI Test" copy). A
+  chat pane (Ask AI, Ctrl+K, View → Show AI assistant) answers questions about the books and about
+  using TallyCheck with a small language model that runs on the PC's processor (crate `assistant`:
+  candle 0.11 and tokenizers 0.22, pure Rust). The model is TallyCheck's own fine-tune of Microsoft
+  Phi-4-mini-instruct (3.8B, MIT, Q4_K_M GGUF, 2.5 GB, about 3.5 GB of memory), run by
+  `assistant::phi3` (adapted from candle's Phi-3 loader for Phi-4-mini's tied output, partial
+  rotary positions and LongRoPE factors) and prompted in Phi's own chat format (`<|system|>…<|end|>`;
+  tested 2026-12-01: answers clearly better than in the ChatML of the training examples). It is not in
+  the installer: an Administrator on the main PC downloads it once from **TallyCheck's own public
+  Hugging Face repository** (pinned to one commit, `assistant::catalog`; Settings → AI, or the setup window the first time Ask AI is used) into `<data>/models/`, and each
+  file is checked against its size and SHA-256 before use; after that it works offline and no
+  question or answer leaves the PC. Only TallyCheck's own trained model is offered
+  (`assistant::catalog::TRAINED`, links `WEIGHTS_URL` / `TOKENIZER_URL`, set 2026-12-02; Hugging Face
+  redirects the download to its CDN, which sees the PC's IP address as for any web request).
+  The assistant answers from lookups (`api-server::assistant_tools`: balances, profit and loss,
+  bank balances, sales by customer or product, trends, documents, bank lines to review, preparing
+  a new customer or vendor card for the person to save, how-to guides and a search of the user
+  guide), at most 3 per question, each read with the asking user's own permissions; common
+  questions are routed to a lookup by plain rules first (`assistant_router`), and every amount in
+  an answer is checked against the lookup results (`figures`). It never posts, pays or changes
+  anything. Routes: `GET /api/assistant`, `POST /api/assistant/chat` (newline-delimited JSON
+  events), `POST /api/assistant/warm`, `GET|POST /api/assistant/feedback`,
+  `PUT /api/assistant/preference`, `PUT /api/assistant/model/choose`,
+  `POST /api/assistant/model/download|cancel`, `DELETE /api/assistant/model`; downloading,
+  removing, switching the assistant off and exporting ratings need an Administrator on this PC;
+  Claude keys cannot reach them. Chats are not stored and not written to the activity log; thumbs
+  up / down ratings (question, answer, lookups, no user name) go to `<data>/assistant/feedback.jsonl`
+  for improving the model. Not ported: the test copy's PDF bank-statement import and AI bank-line
+  suggestions.
+
+- **D87 Employee country and identification type** (requested 2026-12-01; ported from the web
+  edition's change C1). The employee form asks for the employee's **Country** (every ISO country),
+  then an **ID type** that depends on it, then the number (label follows the type, e.g. "Passport
+  number"), for every company (the EPF number stays Sri Lankan only). Types by country
+  (`employees::idtypes::allowed`, the same table in `frontend/src/lib/employees.ts`): LK NIC /
+  driver's licence / passport; US SSN / state ID / passport / driver's licence; IN Aadhaar / PAN;
+  GB National Insurance number; CA SIN; AU TFN; SG NRIC / FIN; every other country and no country
+  national ID / passport / driver's licence. Picking a country that doesn't offer the current type
+  switches it to the country's first choice. Columns `employees."country"` and `"idType"`
+  (migration `20261201000001`, both nullable); `"nationalId"` keeps its name and now means
+  "identification number". Existing numbers are marked LK / NIC (they were entered as "National ID
+  (NIC)"), except in a company set to another country, where they keep no type. Validation:
+  `country` two capital letters ("country must be a 2-letter country code, e.g. LK or US"), `idType`
+  one of the 12 codes; the type must be one the country uses, checked on the merged record ("idType
+  SSN is not available for country LK", "idType SSN needs a country"), so a PATCH that only changes
+  the country is refused while the old type doesn't fit; a number without a type is still accepted.
+  The profile shows Country and the number under its type's label. Not changed: payroll runs and the
+  EPF / ETF PDFs still print the number under "NIC / ID"; employee imports have no country / type
+  column; US W-2 / 941 figures don't read it. **The number is shown in full** to anyone who can open
+  the profile (an SSN included); masking it or limiting it to the `payroll` right is open.
+
+- **D88 Saved reports and Excel export** (requested 2026-12-03). **Saved reports:** table
+  `saved_reports` (name, `path`, createdById, createdAt; migration `20261203000001`) keeps only the
+  report screen and its dates (`/reports/profit-loss?from=…&to=…`, `/reports/balance-sheet?asOf=…`,
+  `/reports/cash-flow?from=…&to=…`, `/reports/ar-aging`, `/reports/ap-aging`), never figures, so
+  opening one reads the ledger again. Only those screens with plain `key=value` queries are accepted
+  (400 otherwise). One list for the company: `GET|POST /api/saved-reports` (permission `reports`),
+  `DELETE /api/saved-reports/{id}` by the person who saved it or an Administrator (403 otherwise).
+  Audited as "Saved a report" / "Deleted a saved report". Screens: **Save report** on Profit & Loss,
+  Balance Sheet, Cash Flow and AR / AP Aging, **Save** under an AI assistant answer whose button opens
+  one of them, and Reports → **Saved Reports** (Open / Delete). The Balance Sheet and Cash Flow now
+  open on `?asOf=` / `?from=&to=` like Profit & Loss, and a report already open follows a new link.
+  **Excel and PDF:** Export (toolbar, File menu, Ctrl+E) and the assistant card's Excel button write a
+  real `.xlsx` workbook (`lib/exportXlsx.ts`, zipped with fflate, MIT); the toolbar's PDF, File → Save
+  as PDF… and the card's PDF button write a PDF (`lib/exportPdf.ts`, jsPDF; US letter for a US company,
+  A4 otherwise). Both lay the screen's tables out as one classic statement (`lib/reportModel.ts`):
+  company, title, period and currency centred, a navy column-heading band (repeated on each PDF page),
+  section headings, detail lines indented (a card's sub-lines further), totals bold with a rule
+  above (not a section's opening balance), the report's last total with a double rule below,
+  negatives in brackets, zero as "–", dates in the company style, a footer "Prepared by TallyCheck on
+  …" with page numbers; Excel amounts are numbers (`#,##0.00_);(#,##0.00)`), text inline strings
+  (never formulas), no gridlines, fitted to the page width. File → Export as CSV… keeps the D23 CSV. Files go to the Downloads folder
+  and the app says so in a corner message. The assistant's "Open …" buttons carry the answer's dates
+  for profit, profit by month, period comparisons and cash flow.
+
+- **D89 Renamed to Tabrix** (requested 2026-12-04). The product is now **Tabrix** (Tabrix.io where a
+  web address or brand line fits); the logo is unchanged. Every text people read says Tabrix: the
+  screens, window title, messages from the desktop shell and the server (sign-in recovery, payroll year
+  guard, backups, activity log), the AI assistant's instructions and setup texts, the Claude
+  connector's descriptions, the exported reports' footer, the browser title and manifest, the
+  installer's short description, README, user guide, privacy, support and install docs. Kept so
+  installed copies keep working (P8 and D44 / D46 / D51): the identifier `lk.cenango.accounting`,
+  `productName` "TallyCheck" (the install folder `%LOCALAPPDATA%\TallyCheck`, the setup file name and
+  the name in Windows' app list follow it), the update key and address
+  (`github.com/Sammysam/tallycheck`, until the repository is renamed and the address moved in a
+  release), the data folders `TallyCheckData` / `CenangoAccounting`, the Store package
+  `Cenango.TallyCheck.io` and its application id, the backup file prefix `TallyCheck-backup-`, the
+  default backup folder `Documents\TallyCheck Backups`, the Keychain service "TallyCheck data
+  protection", `tallycheck-mcp.exe`, `TALLYCHECK_API_KEY` and the `tallycheck.io` web and mail
+  addresses. Not yet: the name in Windows' app list and Start menu (needs a planned identity change),
+  the website, the Store listings and the Hugging Face model repository.
+
+- **D90 Tabrix everywhere, installed copies kept working** (requested 2026-12-04, after D89; the
+  GitHub repository is now `Sammysam/tabrix`, the old address forwards). The names D89 kept are
+  moved too, each with a way back for copies installed before:
+  * `productName` **Tabrix**: the program installs to `%LOCALAPPDATA%\Tabrix` as `Tabrix.exe`, with
+    its own Start menu and "Installed apps" entry. The installer's hook
+    (`src-tauri/windows/installer-hooks.nsh`, NSIS_HOOK_POSTINSTALL) then runs the old TallyCheck
+    program's own uninstaller silently (found by its `InstallLocation`; app data is not deleted in
+    a silent uninstall) and puts `tallycheck-mcp.exe` / `cenango-mcp.exe` back in the old folder so
+    existing Claude connections keep working.
+  * Data folder `TabrixData`; when it does not exist yet, an existing `TallyCheckData` and then
+    `CenangoAccounting` is used where it is, never moved or copied (`config::choose_data_dir`; the
+    Store build and macOS alike).
+  * Update address `github.com/Sammysam/tabrix/…/latest.json`; copies built before ask the old
+    address, which GitHub forwards. Releases upload `Tabrix-setup.exe` and, for links published
+    before, the same file as `TallyCheck-setup.exe`.
+  * Backups `Tabrix-backup-…` (old `TallyCheck-backup-` / `cenango-accounting-` copies are still
+    recognised and pruned); default folder `Documents\Tabrix Backups` unless
+    `Documents\TallyCheck Backups` already exists.
+  * Claude connector `tabrix-mcp` with `TABRIX_API_KEY` / `TABRIX_API_URL`; `tallycheck-mcp` /
+    `cenango-mcp` and their variables still work and are still installed.
+  * Icons: the ribbon "T" (Windows `.ico`, macOS `.icns`, the in-app favicons); NOTICE, README,
+    privacy, support and install docs, release and build scripts say Tabrix.
+  Kept, because they cannot change without breaking installed copies or the stores: the identifier
+  `lk.cenango.accounting` (WebView data and update identity), the update signing key, the Microsoft
+  Store package identity `Cenango.TallyCheck.io`, its application Id `TallyCheck` and reserved
+  name "TallyCheck.io" (until "Tabrix" is reserved in Partner Center), the macOS Keychain service
+  "TallyCheck data protection" (it holds the key to the encrypted files), the update-signing key
+  folder, the AI model id and its Hugging Face repository, and the `info@tallycheck.io` address.
+  The preserve record (`preserve/desktop-identity.json`) holds the new names and the oldest data
+  folder (`oldestDataDirName`).
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check

@@ -116,7 +116,7 @@ export default function Employees() {
                   className="w-9 h-9 rounded-full text-xs shrink-0"
                 />
                 <span className="flex flex-col leading-tight">
-                  <span className="font-medium text-gray-900 group-hover:text-blue-700">{r.name}</span>
+                  <span className="font-medium text-gray-900 group-hover:text-orange-700">{r.name}</span>
                   <span className="text-xs text-gray-400 font-mono">{r.employeeId}</span>
                 </span>
               </button>

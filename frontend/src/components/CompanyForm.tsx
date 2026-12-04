@@ -157,7 +157,8 @@ export default function CompanyForm({ onSaved, submitLabel = 'Save', part = 'all
           <textarea className="mt-1" rows={3} maxLength={500} value={form['company.address']} onChange={set('company.address')} placeholder="Street, city, country — one item per line" />
         </label>
         {field('company.phone', 'Phone', { maxLength: 40 })}
-        {field('company.fax', 'Fax', { maxLength: 40 })}
+        {/* Fax is rare in the US: offered there only when one is already saved. */}
+        {(form['region.country'] !== 'US' || !!String(form['company.fax'] ?? '').trim()) && field('company.fax', 'Fax', { maxLength: 40 })}
         {field('company.email', 'Email', { type: 'email', maxLength: 120 })}
         {field('company.website', 'Website', { maxLength: 120 })}
         <div className="md:col-span-2 flex items-center gap-3">
@@ -199,7 +200,7 @@ export default function CompanyForm({ onSaved, submitLabel = 'Save', part = 'all
             <option value="">Choose a country…</option>
             {offeredCountries(savedCountry).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
           </select>
-          <span className="block mt-1 font-normal text-gray-500">TallyCheck is available for Sri Lanka and the United States for now; more countries will follow. Payroll follows the country.</span>
+          <span className="block mt-1 font-normal text-gray-500">Tabrix is available for Sri Lanka and the United States for now; more countries will follow. Payroll follows the country.</span>
         </label>
         {field('region.currency', 'Currency code *', { required: true, pattern: '[A-Z]{3}', maxLength: 3, placeholder: 'e.g. USD' })}
         {field('region.currencySymbol', 'Currency symbol', { maxLength: 8, placeholder: 'e.g. $' })}

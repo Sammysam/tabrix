@@ -39,6 +39,7 @@ import BankTransactions from './pages/BankTransactions';
 import BankReconciliation from './pages/BankReconciliation';
 import TrialBalance from './pages/reports/TrialBalance';
 import ProfitLoss from './pages/reports/ProfitLoss';
+import SavedReports from './pages/reports/SavedReports';
 import BalanceSheet from './pages/reports/BalanceSheet';
 import CashFlow from './pages/reports/CashFlow';
 import TaxReturn from './pages/reports/TaxReturn';
@@ -130,6 +131,7 @@ export default function App() {
                   } />
                   <Route path="/reports/ar-aging"         element={<ProtectedRoute permission="reports"><ArAging /></ProtectedRoute>} />
                   <Route path="/reports/ap-aging"         element={<ProtectedRoute permission="reports"><ApAging /></ProtectedRoute>} />
+                  <Route path="/reports/saved"            element={<ProtectedRoute permission="reports"><SavedReports /></ProtectedRoute>} />
                   <Route path="/admin" element={
                     <ProtectedRoute permission="users"><AdminCentre /></ProtectedRoute>
                   } />

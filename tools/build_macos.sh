@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# D53: builds TallyCheck for macOS (one universal app for Apple silicon and Intel Macs):
-#   target/universal-apple-darwin/release/bundle/dmg/TallyCheck_<version>_universal.dmg
+# D53: builds Tabrix for macOS (one universal app for Apple silicon and Intel Macs):
+#   target/universal-apple-darwin/release/bundle/dmg/Tabrix_<version>_universal.dmg
 #
 # Run on a Mac with Xcode Command Line Tools, rustup, Node.js and Python 3:
 #   bash tools/build_macos.sh
@@ -37,18 +37,18 @@ echo "==> Frontend"
 echo "==> Third-party notices"
 python3 tools/third_party_notices.py
 
-echo "==> Claude connector (tallycheck-mcp), both processors"
+echo "==> Claude connector (tabrix-mcp), both processors"
 for t in "${TARGETS[@]}"; do
-  cargo build --release --locked -p mcp --bin tallycheck-mcp --target "$t"
+  cargo build --release --locked -p mcp --bin tabrix-mcp --target "$t"
 done
 mkdir -p target/sidecar
 # Tauri looks for <name>-<target triple>: a universal build compiles the app once per processor
 # (each needs its own copy) and then bundles the universal one.
 for t in "${TARGETS[@]}"; do
-  cp "target/$t/release/tallycheck-mcp" "target/sidecar/tallycheck-mcp-$t"
+  cp "target/$t/release/tabrix-mcp" "target/sidecar/tabrix-mcp-$t"
 done
-lipo -create -output target/sidecar/tallycheck-mcp-universal-apple-darwin \
-  target/aarch64-apple-darwin/release/tallycheck-mcp target/x86_64-apple-darwin/release/tallycheck-mcp
+lipo -create -output target/sidecar/tabrix-mcp-universal-apple-darwin \
+  target/aarch64-apple-darwin/release/tabrix-mcp target/x86_64-apple-darwin/release/tabrix-mcp
 
 echo "==> App and disk image"
 npm ci --ignore-scripts --no-audit --no-fund

@@ -8,7 +8,8 @@ import UsStateRegistrations from '../components/UsStateRegistrations';
 import UsLocalities from '../components/UsLocalities';
 import UsPriorPayroll from '../components/UsPriorPayroll';
 import StatusBadge from '../components/StatusBadge';
-import { fmtDate } from '../lib/region';
+import { UsPayrollSafeguards, UsYearBanner } from '../components/UsPayrollSafeguards';
+import { fmtDate, todayIso } from '../lib/region';
 import { PAY_FREQUENCY_LABEL, US_STATES, usd, type PayFrequency, type UsRun, type UsSettings } from '../lib/usPayroll';
 
 interface LedgerAccount { id: string; code: string; name: string; type: string; currency: string | null }
@@ -146,6 +147,7 @@ export default function UsPayroll() {
       />
 
       {error && <div className="card mb-4 text-sm text-red-600">{error}</div>}
+      {isUs && <UsYearBanner taxYears={settings?.taxYears} />}
 
       {showSettings && settings && (
         <div className="card mb-5">
@@ -230,6 +232,8 @@ export default function UsPayroll() {
       {showSettings && isUs && <UsLocalities accounts={ledgerAccounts} />}
       {showSettings && isUs && <StateTaxRules />}
 
+      {isUs && <UsPayrollSafeguards year={Number((period.payDate || todayIso()).slice(0, 4))} />}
+
       {isUs && (
         <div className="card mb-5">
           <form onSubmit={createRun} className="flex flex-wrap items-end gap-3">
@@ -262,7 +266,7 @@ export default function UsPayroll() {
             header: 'Pay period',
             accessor: (r) => (
               <button className="text-left group" onClick={() => navigate(`/payroll/us/${r.id}`)}>
-                <div className="font-medium text-gray-900 group-hover:text-blue-700">{fmtDate(r.periodStart)} – {fmtDate(r.periodEnd)}</div>
+                <div className="font-medium text-gray-900 group-hover:text-orange-700">{fmtDate(r.periodStart)} – {fmtDate(r.periodEnd)}</div>
                 <div className="text-xs text-gray-400 font-mono">{r.runNumber}</div>
               </button>
             ),

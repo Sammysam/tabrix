@@ -222,7 +222,7 @@ export default function Ledger() {
           <tbody className="divide-y divide-gray-100">
             {rows.map((entry) => (
               <tr key={entry.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => navigate(`/ledger/entries/${entry.id}`)} title="Open the transaction">
-                <td className="px-4 py-3 font-mono text-xs text-blue-600">{entry.entryNumber}</td>
+                <td className="px-4 py-3 font-mono text-xs text-orange-700">{entry.entryNumber}</td>
                 <td className="px-4 py-3 text-gray-700">{fmtDate(entry.date)}</td>
                 <td className="px-4 py-3 text-gray-700">{entry.description}</td>
                 <td className="px-4 py-3 text-gray-500">{entry.reference ?? ''}</td>

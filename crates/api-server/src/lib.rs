@@ -5,6 +5,8 @@
 //! Inside a route: authentication (401) → permission (403) → body validation (400) → handler,
 //! the same order as the reference's guards and `ValidationPipe`.
 
+pub mod assistant_router;
+pub mod assistant_tools;
 pub mod body;
 pub mod errors;
 pub mod extract;

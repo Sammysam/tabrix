@@ -36,6 +36,16 @@ These passwords are for the demo copy only.
 | Bank reconciliation | April – September reconciled to the bank statement |
 | Lock the books | Locked up to 30 June 2026 (first quarter closed) |
 
+## US demo company: Lone Star Office Supply Co.
+
+A made-up office-supply business in Austin, Texas (USD, financial year from April, US payroll), typed in
+by `tests/ui/demo-data-us.mjs` into its own folder, `%LOCALAPPDATA%\Tabrix-DemoUS`. Double-click
+`scripts\run-demo-us.cmd` to open it. Its sign-in details for the demo copy are at the top of
+`tests/ui/demo-data-us.mjs` (user `admin`). To re-create it, run the server on an empty
+`Tabrix-DemoUS` folder on port 47811 and `node tests\ui\demo-data-us.mjs http://127.0.0.1:47811`.
+Its backups (Settings → Backup & restore) use the demo-only backup password `LoneStarBackup2026`;
+a backup of it can be restored into any test copy to show the same company.
+
 ## Re-create it from scratch
 
 ```

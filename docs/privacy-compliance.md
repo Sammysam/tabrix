@@ -9,9 +9,9 @@ Legend: ✅ in place · ⚠️ gap to fix · 👤 needs a decision or action by 
 
 | Product | Personal data handled | Cenango's role |
 |---|---|---|
-| **TallyCheck Desktop** (this repository, Windows / macOS) | The customer's own books: their customers, vendors, employees, salaries, bank details. Stored only on their computer. | **None for the books.** The business using TallyCheck is the *controller*; Cenango never receives the data (no accounts, analytics or telemetry). |
-| **tallycheck.io website** | Emails sent through the contact / sign-up links; hosting logs (IP address, pages). | **Controller.** |
-| **TallyCheck Web** (hosted edition, separate code base) | The customer's books on Cenango's servers. | **Processor** for the customer's books (GDPR Art. 28 / CCPA "service provider"); controller for account and billing data. |
+| **Tabrix Desktop** (this repository, Windows / macOS) | The customer's own books: their customers, vendors, employees, salaries, bank details. Stored only on their computer. | **None for the books.** The business using Tabrix is the *controller*; Cenango never receives the data (no accounts, analytics or telemetry). |
+| **tabrix.io website** | Emails sent through the contact / sign-up links; hosting logs (IP address, pages). | **Controller.** |
+| **Tabrix Web** (hosted edition, separate code base) | The customer's books on Cenango's servers. | **Processor** for the customer's books (GDPR Art. 28 / CCPA "service provider"); controller for account and billing data. |
 
 So most legal duties fall on the website and the hosted Web edition. For Desktop, the job is to
 (a) describe the few internet connections honestly and (b) give customers the tools they need to
@@ -19,7 +19,7 @@ meet *their* duties towards the people in their books.
 
 ## 2. Does each law apply?
 
-* **GDPR / UK GDPR:** applies to Cenango as soon as it offers TallyCheck (website, Web, Store
+* **GDPR / UK GDPR:** applies to Cenango as soon as it offers Tabrix (website, Web, Store
   listing) to people in the EU / UK and processes their personal data, even though Cenango is
   outside the EU. Customers in the EU are themselves controllers for their books.
 * **CCPA / CPRA (California):** applies to a for-profit business that does business in California
@@ -32,7 +32,7 @@ meet *their* duties towards the people in their books.
 
 ## 3. Checklist
 
-### A. TallyCheck Desktop (this repository)
+### A. Tabrix Desktop (this repository)
 
 | # | Item | GDPR | CCPA | Status |
 |---|---|---|---|---|
@@ -54,22 +54,22 @@ meet *their* duties towards the people in their books.
 | A15 | Third-party connectors (Shopify, WooCommerce, PayPal, Stripe) are the customer's own processors | Art. 28 | — | ✅ Stated in PRIVACY.md |
 | A16 | Privacy policy reachable from inside the app (Help → About / Privacy) | Art. 13 | Notice at collection | ⚠️ Add a link |
 
-### B. tallycheck.io website (Cenango is the controller) 👤
+### B. tabrix.io website (Cenango is the controller) 👤
 
 | # | Item | Status |
 |---|---|---|
-| B1 | Name the legal entity and postal address (Cenango (Pvt) Ltd, Sri Lanka) as controller in the website privacy policy (Art. 13(1)(a)) | ⚠️ The policy says only "TallyCheck" and info@tallycheck.io |
+| B1 | Name the legal entity and postal address (Cenango (Pvt) Ltd, Sri Lanka) as controller in the website privacy policy (Art. 13(1)(a)) | ⚠️ The policy says only "Tabrix" and info@tallycheck.io |
 | B2 | State the lawful basis for each use (contract, legitimate interests, consent for marketing) (Art. 13(1)(c)) | ⚠️ Missing |
 | B3 | List all GDPR rights, including objection, portability, withdrawing consent and complaining to a data protection authority (Art. 13(2)) | ⚠️ Partly there |
 | B4 | International transfers (to Sri Lanka, US hosting) and the safeguard used, e.g. Standard Contractual Clauses (Art. 44–49) | ⚠️ Missing |
-| B5 | EU / UK representative (Art. 27) if EU / UK residents' data is processed regularly | 👤 Decide (often needed once TallyCheck Web has EU customers) |
+| B5 | EU / UK representative (Art. 27) if EU / UK residents' data is processed regularly | 👤 Decide (often needed once Tabrix Web has EU customers) |
 | B6 | California section: categories collected in the last 12 months, sources, purposes, "we do not sell or share personal information", sensitive PI use, how to submit requests, verification, authorised agents, no discrimination, retention per category | ⚠️ Missing (one sentence today) |
 | B7 | Honour Global Privacy Control signals if any tracking or ads are ever added | ✅ No tracking today; keep it that way or add GPC support |
 | B8 | Cookie banner | ✅ Not needed while only essential cookies are used; needed before adding analytics |
 | B9 | Records of processing (Art. 30) and a breach-response procedure (Art. 33–34: notify within 72 hours) | 👤 Internal documents to write |
 | B10 | Contracts (DPAs) with website and email providers | 👤 Check they are signed |
 
-### C. TallyCheck Web (hosted; separate code base) 👤
+### C. Tabrix Web (hosted; separate code base) 👤
 
 | # | Item | Status |
 |---|---|---|
@@ -85,6 +85,6 @@ meet *their* duties towards the people in their books.
    add BitLocker / FileVault advice and a retention section to the guides (A8, A13).
 2. **Next app release:** in-app privacy link (A16), Claude warning (A14), "Export this person's
    data" (A10), "Anonymise" (A11).
-3. **Before EU customers on TallyCheck Web:** DPA and sub-processor list (C1, C2), EU
+3. **Before EU customers on Tabrix Web:** DPA and sub-processor list (C1, C2), EU
    representative decision (B5), internal records and breach procedure (B9).
 4. **Later:** HTTPS for LAN mode (A9) and an encrypted database (A8).

@@ -75,6 +75,7 @@ export const navigation = [
       { label: 'Tax Return',    to: '/reports/tax',           permission: 'reports' },
       { label: 'AR Aging',      to: '/reports/ar-aging',      permission: 'reports' },
       { label: 'AP Aging',      to: '/reports/ap-aging',      permission: 'reports' },
+      { label: 'Saved Reports', to: '/reports/saved',         permission: 'reports' },
     ],
   },
   {
@@ -132,12 +133,20 @@ function groupIsActive(group, pathname) {
   return group.items?.some((item) => pathname === item.to || pathname.startsWith(item.to + '/'));
 }
 
-// Folded groups are remembered between sessions, like a tree in Explorer.
-function loadFolded() {
+// Only the section of the open screen starts unfolded, so the pane stays short. Sections the user
+// opens or folds by hand are remembered between sessions, like a tree in Explorer.
+function loadSet(key) {
   try {
-    return new Set(JSON.parse(localStorage.getItem('navFolded') || '[]'));
+    return new Set(JSON.parse(localStorage.getItem(key) || '[]'));
   } catch {
     return new Set();
+  }
+}
+function saveSet(key, set) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...set]));
+  } catch {
+    /* only a convenience */
   }
 }
 
@@ -148,20 +157,19 @@ const rowClass = (isActive) =>
 export default function CollapsibleSidebar() {
   const { pathname } = useLocation();
   const { hasPermission } = useAuth();
-  const [folded, setFolded] = useState(loadFolded);
-
-  const toggle = (id) =>
-    setFolded((prev) => {
+  // `folded`: the open screen's sections the user folded; `opened`: other sections the user opened.
+  const [folded, setFolded] = useState(() => loadSet('navFolded'));
+  const [opened, setOpened] = useState(() => loadSet('navOpened'));
+  const flip = (setter, key, id) =>
+    setter((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      try {
-        localStorage.setItem('navFolded', JSON.stringify([...next]));
-      } catch {
-        /* only a convenience */
-      }
+      saveSet(key, next);
       return next;
     });
+  const toggle = (group) =>
+    groupIsActive(group, pathname) ? flip(setFolded, 'navFolded', group.id) : flip(setOpened, 'navOpened', group.id);
 
   return (
     <aside className="desk-nav" aria-label="Navigation pane">
@@ -177,10 +185,10 @@ export default function CollapsibleSidebar() {
               </NavLink>
             );
           }
-          const open = !folded.has(group.id) || groupIsActive(group, pathname);
+          const open = groupIsActive(group, pathname) ? !folded.has(group.id) : opened.has(group.id);
           return (
             <div key={group.id}>
-              <button type="button" className="desk-nav-row desk-nav-group" onClick={() => toggle(group.id)} aria-expanded={open}>
+              <button type="button" className="desk-nav-row desk-nav-group" onClick={() => toggle(group)} aria-expanded={open}>
                 <ChevronRight size={13} className={`text-gray-500 transition-transform ${open ? 'rotate-90' : ''}`} />
                 <Icon size={15} strokeWidth={1.75} className="desk-nav-icon" />
                 {group.label}
@@ -195,8 +203,9 @@ export default function CollapsibleSidebar() {
           );
         })}
       </nav>
-      <div className="px-3 py-2 border-t border-[#e0e0e0] shrink-0">
-        <img src="/Logo_tallycheck.png" alt="TallyCheck" className="h-4 w-auto opacity-70" />
+      <div className="desk-nav-brand">
+        <img src="/tabrix-mark.png" alt="" className="h-5 w-auto" />
+        <span>Tab<span className="brand-gradient">rix</span></span>
       </div>
     </aside>
   );

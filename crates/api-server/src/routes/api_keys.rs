@@ -77,17 +77,17 @@ pub async fn revoke(
 
 /// Where the connector program is, and the address it should call, for the setup instructions.
 pub async fn setup(State(s): State<AppState>, _auth: Authorized<perm::Settings>) -> AppResult<Json<Value>> {
-    // `tallycheck-mcp.exe`; an installation from before it shipped has only `cenango-mcp.exe`.
+    // `tabrix-mcp.exe` (D90); an installation from before it shipped has only `tallycheck-mcp.exe`
+    // or `cenango-mcp.exe`.
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
     let exe = dir.map(|d| {
-        let exe = std::env::consts::EXE_SUFFIX;
-        let new = d.join(format!("tallycheck-mcp{exe}"));
-        let old = d.join(format!("cenango-mcp{exe}"));
-        if !new.exists() && old.exists() {
-            old
-        } else {
-            new
-        }
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let named = |name: &str| d.join(format!("{name}{suffix}"));
+        ["tabrix-mcp", "tallycheck-mcp", "cenango-mcp"]
+            .iter()
+            .map(|name| named(name))
+            .find(|p| p.exists())
+            .unwrap_or_else(|| named("tabrix-mcp"))
     });
     Ok(Json(json!({
         "mcpPath": exe.as_ref().map(|p| p.display().to_string()),

@@ -415,7 +415,7 @@ try {
       await set('input[placeholder="Code (e.g. 1000)"]', code);
       await set('input[placeholder="Account Name"]', name);
       await choose('select[aria-label="Account type"]', type);
-      await set('input[placeholder^="Subtype"]', subtype);
+      if (subtype) await choose('select[aria-label="Subtype"]', subtype); // D81: a list
       if (currency) await choose('select[aria-label="Account currency"]', currency);
       await clickText('Save Account');
       await waitFor(has(name), `account ${code}`);

@@ -162,6 +162,12 @@ export default function UsStateRegistrations({ accounts }: { accounts: LedgerAcc
                     accountName(r.stateTaxAccountId) && `income tax to ${accountName(r.stateTaxAccountId)}`, accountName(r.sutaAccountId) && `unemployment to ${accountName(r.sutaAccountId)}`]
                     .filter(Boolean).join(' · ')}
                 </div>
+                {defaults.find((d) => d.state === r.state && !d.verified) && (
+                  <div className="text-xs text-amber-700">
+                    ⚠ Tabrix's built-in unemployment figures for {r.state} could not be checked against the state's page.
+                    Confirm your rate and wage base against your notice (US payroll → Before you run payroll) before posting.
+                  </div>
+                )}
               </td>
               <td className="py-2 text-right whitespace-nowrap">
                 <button className="btn-link text-xs" onClick={() => open(r.state)}>Edit</button>
@@ -190,7 +196,7 @@ export default function UsStateRegistrations({ accounts }: { accounts: LedgerAcc
             <p className="text-xs text-gray-500 mb-3" aria-label="Unemployment defaults">
               2026 for {editing}: wage base {usd(stateDefault.wageBase)}
               {stateDefault.newEmployerRate != null ? `, new employers ${stateDefault.newEmployerRate}%` : ''}. {stateDefault.note} Source: {stateDefault.source}.
-              {!stateDefault.verified && <span className="text-amber-700"> Check these figures with the state — its page could not be read directly.</span>}
+              {!stateDefault.verified && <span className="text-amber-700"> ⚠ Check these figures with the state — its page could not be read directly. A pay run using them can't be posted until you confirm them against your notice.</span>}
               {' '}Replace them with the figures on your own rate notice.
             </p>
           )}

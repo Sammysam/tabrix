@@ -92,11 +92,15 @@ fn local_only(path: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// `Documents\TallyCheck Backups` of the user running the app (`USERPROFILE` on Windows, `HOME`
-/// on macOS, D53).
+/// `Documents\Tabrix Backups` of the user running the app (`USERPROFILE` on Windows, `HOME` on
+/// macOS, D53), or `Documents\TallyCheck Backups` when that one exists already, so copies made
+/// before the rename stay with the new ones (D90).
 pub fn default_folder() -> Option<String> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(home).join("Documents").join("TallyCheck Backups").to_string_lossy().to_string())
+    let documents = PathBuf::from(home).join("Documents");
+    let (new, old) = (documents.join("Tabrix Backups"), documents.join("TallyCheck Backups"));
+    let folder = if !new.exists() && old.is_dir() { old } else { new };
+    Some(folder.to_string_lossy().to_string())
 }
 
 pub async fn status(State(s): State<AppState>, _a: LocalAdmin) -> AppResult<Json<Value>> {
@@ -191,11 +195,11 @@ pub async fn update_settings(State(s): State<AppState>, _a: LocalAdmin, body: Js
 /// chosen folder, or `null` when the person closed it. A network folder is refused as when typed.
 pub async fn choose_folder(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
     let picker = s.folder_picker.clone().ok_or_else(|| {
-        AppError::bad_request("Choosing a folder works in the TallyCheck desktop app; type the folder instead")
+        AppError::bad_request("Choosing a folder works in the Tabrix desktop app; type the folder instead")
     })?;
     let start = text(&body.object(), "start").filter(|f| !is_unc_path(f) && Path::new(f).is_dir());
     let chosen =
-        picker.pick("Choose a folder for TallyCheck backups".into(), start).await.map_err(AppError::bad_request)?;
+        picker.pick("Choose a folder for Tabrix backups".into(), start).await.map_err(AppError::bad_request)?;
     if let Some(f) = &chosen {
         local_only(f)?;
     }

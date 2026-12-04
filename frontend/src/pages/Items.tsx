@@ -33,7 +33,7 @@ interface Move { id: string; date: string; quantity: number; value: number; sour
 const TYPE_HINT: Record<ItemType, string> = {
   NON_INVENTORY: 'Things you sell without keeping count — most small businesses start here (e.g. bread you bake, made to order).',
   SERVICE: 'Work you sell or buy, such as delivery, repairs or consulting.',
-  INVENTORY: 'TallyCheck counts how many you have: bills add stock, invoices take it out. You can’t sell more than you have.',
+  INVENTORY: 'Tabrix counts how many you have: bills add stock, invoices take it out. You can’t sell more than you have.',
 };
 const MOVE_LABEL: Record<string, string> = {
   BILL: 'Bought (bill)', BILL_VOID: 'Bill voided', INVOICE: 'Sold (invoice)', INVOICE_REVERSAL: 'Sale reversed', ADJUSTMENT: 'Adjustment',

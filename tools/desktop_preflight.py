@@ -1,4 +1,4 @@
-"""The "Preserve" pre-flight of the fully local TallyCheck desktop app (docs/preserve.md).
+"""The "Preserve" pre-flight of the fully local Tabrix desktop app (docs/preserve.md).
 
 It protects what cannot be replaced once the app is installed on a PC: the books in the user's
 SQLite database (migrations), the data folder, the update key and address, the encrypted-file
@@ -47,7 +47,7 @@ OUT_DIR = ROOT / "preflight-out"
 MIGRATIONS = "migrations/sqlite"
 FIXTURE_FILES = ("crates/documents/tests/fixtures/reference_encryption.json",)
 IDENTITY_FIELDS = ("identifier", "productName", "updaterPubkey", "updaterEndpoints", "updateFeed",
-                   "dataDirName", "legacyDataDirName", "nsisInstallMode", "msixIdentityName")
+                   "dataDirName", "legacyDataDirName", "oldestDataDirName", "nsisInstallMode", "msixIdentityName")
 APPROVAL_KEYS = {"migrations", "fixtures"}
 NAME_RE = re.compile(r"^(\d{14})_[a-z0-9_]+\.sql$")
 
@@ -270,6 +270,7 @@ def current_identity(root: Path) -> dict:
         "updateFeed": find("src-tauri/src/updates.rs", r'UPDATE_FEED:\s*Option<&str>\s*=\s*Some\("([^"]+)"\)'),
         "dataDirName": find("crates/app-core/src/config.rs", r'pub const APP_DIR_NAME:\s*&str\s*=\s*"([^"]+)"'),
         "legacyDataDirName": find("crates/app-core/src/config.rs", r'pub const LEGACY_APP_DIR_NAME:\s*&str\s*=\s*"([^"]+)"'),
+        "oldestDataDirName": find("crates/app-core/src/config.rs", r'pub const OLDEST_APP_DIR_NAME:\s*&str\s*=\s*"([^"]+)"'),
         "nsisInstallMode": conf.get("bundle", {}).get("windows", {}).get("nsis", {}).get("installMode"),
         "msixIdentityName": find(".github/workflows/msix.yml", r"MSIX_IDENTITY_NAME:\s*(\S+)"),
     }

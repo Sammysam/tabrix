@@ -40,7 +40,7 @@ const STEPS: Step[] = [
   { id: 'payment', title: 'How do customers pay you?', help: 'Printed on invoices and statements — for example your bank and account number.', keys: ['company.paymentInstructions'] },
   { id: 'footer', title: 'A note at the bottom of your invoices', help: 'For example “Thank you for your business”.', keys: ['company.footerNote'] },
   // D73: keep the books safe, and bring in what an existing business already has.
-  { id: 'backup', title: 'Keep your books safe', help: 'TallyCheck copies your books to a folder every day, protected by a password. The folder below works; a USB drive or a folder that syncs to the cloud is safer, because it survives this PC breaking. The first copy is made as soon as you press Next; automatic copies go into a “scheduled” folder inside the one you choose.', keys: [] },
+  { id: 'backup', title: 'Keep your books safe', help: 'Tabrix copies your books to a folder every day, protected by a password. The folder below works; a USB drive or a folder that syncs to the cloud is safer, because it survives this PC breaking. The first copy is made as soon as you press Next; automatic copies go into a “scheduled” folder inside the one you choose.', keys: [] },
   { id: 'opening', title: 'Do you already have a business running?', help: 'If you do, bring in what you have today — your bank balance, what customers owe you and what you owe — so your reports start from the right figures.', keys: [] },
   { id: 'review', title: 'All done — check your details', help: 'Click a row to change it. You can change everything later under Administration → Settings.', keys: [] },
 ];
@@ -348,7 +348,7 @@ export default function CompanySetup() {
               <option value="">Choose a country…</option>
               {offeredCountries(savedCountry).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
             </select>
-            <p className="text-xs text-gray-500">TallyCheck is available for Sri Lanka and the United States for now; more countries will follow.</p>
+            <p className="text-xs text-gray-500">Tabrix is available for Sri Lanka and the United States for now; more countries will follow.</p>
             <div className="grid grid-cols-2 gap-3">
               <label className="text-xs font-medium text-gray-600">
                 Currency code

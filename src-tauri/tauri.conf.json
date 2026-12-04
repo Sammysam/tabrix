@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TallyCheck",
+  "productName": "Tabrix",
   "version": "1.1.4",
   "identifier": "lk.cenango.accounting",
   "build": {
@@ -21,7 +21,7 @@
       "icons/icon.ico"
     ],
     "publisher": "Cenango (Pvt) Ltd",
-    "shortDescription": "TallyCheck",
+    "shortDescription": "Tabrix",
     "longDescription": "Offline accounting, employees and payroll.",
     "copyright": "Copyright (C) 2026 Cenango (Pvt) Ltd. Licensed under the MIT or Apache-2.0 license.",
     "licenseFile": "../NOTICE",
@@ -37,7 +37,8 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "installerHooks": "windows/installer-hooks.nsh"
       }
     }
   },

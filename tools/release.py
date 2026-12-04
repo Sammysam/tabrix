@@ -1,4 +1,4 @@
-"""Builds a TallyCheck release that installed copies can update to (D45).
+"""Builds a Tabrix release that installed copies can update to (D45).
 
     python tools/release.py --notes "What's new in this version" \
         --download-base https://example.com/releases/v{version}
@@ -72,7 +72,7 @@ def main() -> int:
     base = a.download_base.replace("{version}", version).rstrip("/")
     if not base.startswith("https://"):
         sys.exit("--download-base must be an https:// address")
-    setup = BUNDLE / f"TallyCheck_{version}_x64-setup.exe"
+    setup = BUNDLE / f"Tabrix_{version}_x64-setup.exe"
     sig = setup.with_name(setup.name + ".sig")
     if not a.skip_build:
         # Read the key first, so a missing key stops the release before a long build.
@@ -101,13 +101,16 @@ def main() -> int:
     }
     out = BUNDLE / "latest.json"
     out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    # The website's download button links to .../releases/latest/download/TallyCheck-setup.exe, which
-    # always gives the newest release. Same bytes as the versioned file, so the same SmartScreen
-    # reputation and the same SHA-256.
-    stable = BUNDLE / "TallyCheck-setup.exe"
+    # The website's download button links to .../releases/latest/download/Tabrix-setup.exe, which
+    # always gives the newest release; links published before D90 name TallyCheck-setup.exe, so that
+    # name is uploaded too. Same bytes as the versioned file, so the same SmartScreen reputation and
+    # the same SHA-256.
+    stable = BUNDLE / "Tabrix-setup.exe"
+    older = BUNDLE / "TallyCheck-setup.exe"
     shutil.copy2(setup, stable)
+    shutil.copy2(setup, older)
     digest = hashlib.sha256(setup.read_bytes()).hexdigest()
-    print(f"Upload to the release page:\n  {setup}\n  {stable}\n  {out}\nSHA-256: {digest}")
+    print(f"Upload to the release page:\n  {setup}\n  {stable}\n  {older}\n  {out}\nSHA-256: {digest}")
     return 0
 
 

@@ -135,6 +135,11 @@ D68 adds `us_state_registrations.sutaSurcharges` and `us_payroll_lines.sutaSurch
 D69 adds `us_localities`, `employee_us_tax.localTaxes`, `us_payroll_lines.localPlan` / `localYtd` /
 `local` / `localEmployee` / `localEmployer`, `us_payroll_runs.localEmployeeTotal` / `localEmployerTotal`,
 and rebuilds `us_payroll_remittances` so its type may be `LOCAL_TAX`.
+D87 adds `employees.country` (ISO 3166-1 alpha-2) and `employees.idType` (the kind of number in
+`nationalId`), both nullable; existing numbers of a Sri Lankan (or not yet set) company are marked
+`LK` / `NIC` by the migration.
+D88 adds `saved_reports` (name, the report screen's address with its dates, who saved it and when);
+it holds no figures.
 
 ## Seeds
 

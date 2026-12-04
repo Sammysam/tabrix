@@ -47,6 +47,7 @@ fn key_may_not_reach(path: &str) -> bool {
         "/api/api-keys",
         "/api/imports",
         "/api/conversions",
+        "/api/assistant",
     ];
     path != "/api/api-keys/me"
         && CLOSED

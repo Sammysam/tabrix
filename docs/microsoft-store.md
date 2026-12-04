@@ -1,6 +1,6 @@
 # Microsoft Store (MSIX) — D47
 
-TallyCheck is published in the Microsoft Store as an **MSIX package**. The Store signs it with a
+Tabrix is published in the Microsoft Store as an **MSIX package**. The Store signs it with a
 Microsoft certificate after certification, so no code-signing certificate has to be bought, and
 the Store delivers updates. The direct-download installer (`npm run installer`, NSIS) is a
 separate build and is unchanged.
@@ -23,22 +23,22 @@ Checked against Microsoft's documentation on 2026-10-30:
 | Build | `npm run installer` | `python tools/build_msix.py …` |
 | Signed by | nobody yet (SmartScreen warns) | Microsoft, after certification |
 | Updates | in-app updater (D45, GitHub releases) | the Store; the in-app updater is not compiled in (`--features store`), and Help → Check for updates says so |
-| Data folder | `%LOCALAPPDATA%\TallyCheckData` (or an existing `CenangoAccounting`, D46) | `%USERPROFILE%\TallyCheckData` (below, D55) |
-| Executable | installed by NSIS | `TallyCheck.exe` inside the package |
+| Data folder | `%LOCALAPPDATA%\TabrixData` (or an existing `TallyCheckData` / `CenangoAccounting`, D90 / D46) | `%USERPROFILE%\TabrixData`, or an existing `TallyCheckData` (below, D55) |
+| Executable | installed by NSIS | `Tabrix.exe` inside the package (the application Id stays `TallyCheck`, D90) |
 
 ### Keeping the books on update and uninstall
 
 An MSIX app's writes to AppData go to a private copy that Windows **deletes when the app is
 uninstalled**. Excluding the data folder from that needs the restricted capability
 `unvirtualizedResources`, which the Store **refused** for TallyCheck (2026-11-13). So the Store
-build keeps the books in the user's own folder, **`%USERPROFILE%\TallyCheckData`** (for example
-`C:\Users\Anne\TallyCheckData`), outside AppData: MSIX does not redirect it, so the books survive
+build keeps the books in the user's own folder, **`%USERPROFILE%\TabrixData`** (or an existing `TallyCheckData`; for example
+`C:\Users\Anne\TabrixData`), outside AppData: MSIX does not redirect it, so the books survive
 updates and uninstalling. `tools/build_msix.py` compiles this in with `ACCOUNTING_STORE_EDITION=1`
 (D55). That folder is not one OneDrive backs up (Desktop, Documents, Pictures), which matters for
 the live database.
 
 The package asks only for **`runFullTrust`**, which every desktop app needs. The direct installer
-keeps `%LOCALAPPDATA%\TallyCheckData`; someone moving between the two moves the books with
+keeps `%LOCALAPPDATA%\TabrixData`; someone moving between the two moves the books with
 **Settings → Backup & restore**.
 
 ## 1. Partner Center (manual — needs a person from Cenango)
@@ -66,11 +66,13 @@ python tools/build_msix.py --identity-name "<Name>" --publisher "CN=<…>" --pub
 ```
 
 The name reserved in Partner Center is **TallyCheck.io**, which is the script's default display name
+(D90: it stays until **Tabrix** is reserved for this product in Partner Center; the package identity
+`Cenango.TallyCheck.io` never changes)
 (`--display-name` changes it; Package/Properties/DisplayName must be a reserved name, or the upload is refused). Cenango's
 values: `--identity-name "Cenango.TallyCheck.io" --publisher "CN=10446E21-680A-45CC-AC6E-7844866B02E5"
 --publisher-display-name "Cenango"`.
 
-Result: `target\msix\TallyCheck_<version>_x64.msix` (unsigned — the Store signs it). Raise the
+Result: `target\msix\Tabrix_<version>_x64.msix` (unsigned — the Store signs it). Raise the
 version (Cargo.toml `[workspace.package]` and `src-tauri/tauri.conf.json`) before each new
 submission; the Store takes the highest version.
 
@@ -83,18 +85,51 @@ Optional before uploading: run the **Windows App Certification Kit** on the pack
    address, support contact.
 3. **Age ratings:** the questionnaire (no user-generated content shared between users, no
    purchases inside the app).
-4. **Packages:** upload `TallyCheck_<version>_x64.msix`.
+4. **Packages:** upload `Tabrix_<version>_x64.msix`.
 5. **Restricted capabilities — justification** (Submission options):
-   > *runFullTrust*: TallyCheck is a desktop accounting application (Win32, Tauri/WebView2) that
+   > *runFullTrust*: Tabrix is a desktop accounting application (Win32, Tauri/WebView2) that
    > runs its own local database and a local web server for its window.
 6. **Store listing:** description, at least one screenshot (1366×768 or larger), the app icon
    (`src-tauri/icons/icon-512.png` works as the 300×300+ logo after resizing), search terms.
 7. Submit. Certification usually takes a few business days; Microsoft may ask questions about the
    restricted capabilities.
 
+## 3a. Upload from GitHub (automatic draft)
+
+`.github/workflows/msix.yml` builds the package on GitHub and, when a tag `v<version>` is pushed (or
+on a hand run with "upload" ticked), uploads it to Partner Center as a **draft submission** of
+TallyCheck.io with the Microsoft Store Developer CLI (`msstore publish … --noCommit`). The draft
+starts from the last published submission, so the listing, pricing and age ratings carry over; only
+the package is new. A person then opens Partner Center → TallyCheck.io → the draft, checks it and
+presses **Submit for certification**. A hand run of a version that is already in the Store should
+build only (untick "upload"): the Store refuses a package that is not newer.
+
+One-time setup by a Partner Center administrator (the account must be linked to a Microsoft Entra
+tenant, which it is when people sign in with work accounts):
+
+1. Partner Center → **Account settings** (gear) → **User management → Microsoft Entra
+   applications** → add (or create) an application and give it the **Manager** role.
+2. Open that application → **Add new key**. Copy the **Client ID** and the **Key** (the client
+   secret, shown only once).
+3. The **Tenant ID** is on the same page (or Microsoft Entra admin center → Overview).
+4. The **Seller ID**: Account settings → **Legal info → Developer**.
+5. In GitHub: Settings → Secrets and variables → Actions → New repository secret, four times:
+   `MSSTORE_TENANT_ID`, `MSSTORE_CLIENT_ID`, `MSSTORE_CLIENT_SECRET`, `MSSTORE_SELLER_ID`.
+
+A Partner Center account opened with a personal Microsoft account has no Entra tenant: User
+management then asks to "Sign in with Microsoft Entra ID". Link one first under Account settings →
+**Organization profile → Tenants** (associate the company's Microsoft 365 tenant, or **Create new**,
+which is free and makes an admin work account such as `admin@<name>.onmicrosoft.com`), then sign in
+with that work account. Until the secrets exist, the workflow only builds and the step summary says
+to upload the artifact by hand.
+
+Never put these values in the repository or a chat. The client secret expires (its end date is shown
+in Partner Center); add a new key before then and update `MSSTORE_CLIENT_SECRET`. The Store ID
+`9NT8GSP29ZS8` and the package identity are public and stay in the workflow.
+
 ## 4. Testing on a PC before submitting
 
-The test package uses a made-up identity and its own data folder (`TallyCheckStoreTest`), so it
+The test package uses a made-up identity and its own data folder (`TabrixStoreTest`), so it
 never opens a real company's books, even on a PC that has some.
 
 ```
@@ -102,8 +137,8 @@ python tools/build_msix.py --test                       # target\msix\layout-tes
 Add-AppxPackage -Register target\msix\layout-test\AppxManifest.xml   # Developer Mode on
 ```
 
-It appears in Start as **TallyCheck (test)**. Remove it with
-`Get-AppxPackage TallyCheck.StoreTest | Remove-AppxPackage`; its data folder stays, and can be
+It appears in Start as **Tabrix (test)**. Remove it with
+`Get-AppxPackage Tabrix.StoreTest | Remove-AppxPackage`; its data folder stays, and can be
 deleted by hand.
 
 **Not verifiable before certification:** that the Store-installed copy shows no SmartScreen

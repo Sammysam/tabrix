@@ -136,7 +136,7 @@ export default function UsLocalities({ accounts }: { accounts: LedgerAccount[] }
                 {l.name} <span className="text-gray-400">({l.state})</span>
                 <div className="text-xs text-gray-400">
                   {describeLocality(l)}{l.source ? ` · ${l.source}` : ''}
-                  {!l.verified && <span className="text-amber-700"> · check this rate with the city</span>}
+                  {!l.verified && <span className="text-amber-700"> · ⚠ check this rate with the city; confirm it (US payroll → Before you run payroll) before posting</span>}
                 </div>
               </td>
               <td className="py-2 text-right whitespace-nowrap">

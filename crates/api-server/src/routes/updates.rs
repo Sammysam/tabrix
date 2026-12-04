@@ -63,10 +63,10 @@ pub async fn install(State(s): State<AppState>, _a: UpdateAdmin) -> AppResult<(S
     let updater = match (s.updater.clone(), s.update_channel) {
         (Some(updater), _) => updater,
         (None, crate::updates::UpdateChannel::Store) => {
-            return Err(AppError::bad_request("This copy of TallyCheck is updated by its app store"))
+            return Err(AppError::bad_request("This copy of Tabrix is updated by its app store"))
         }
         (None, crate::updates::UpdateChannel::Direct) => {
-            return Err(AppError::bad_request("Updates are installed from the TallyCheck desktop app"))
+            return Err(AppError::bad_request("Updates are installed from the Tabrix desktop app"))
         }
     };
     let info = updater.install().await.map_err(AppError::bad_request)?;

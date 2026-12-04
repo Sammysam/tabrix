@@ -42,7 +42,7 @@ the repository's **Actions** tab. Windows minutes are free for a public reposito
 
 ## Bitbucket Pipelines: self-hosted Windows runner (one-time setup)
 
-Bitbucket's own build machines are Linux, and TallyCheck builds only on Windows, so the
+Bitbucket's own build machines are Linux, and Tabrix builds only on Windows, so the
 pipeline runs on a Windows PC of yours that stays switched on (a spare PC is better than a
 developer's PC: builds use a lot of CPU).
 

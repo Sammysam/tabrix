@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api from '../api/client';
 import PageHeader from './PageHeader';
+import SaveReportButton from './SaveReportButton';
 import { money } from '../lib/money';
 import { fmtDate } from '../lib/region';
 
@@ -29,7 +30,11 @@ export default function AgingReport({ kind }: { kind: 'ar' | 'ap' }) {
 
   return (
     <div>
-      <PageHeader title={kind === 'ar' ? 'AR Aging' : 'AP Aging'} subtitle="Aged from the due date (or the document date) to today." />
+      <PageHeader
+        title={kind === 'ar' ? 'AR Aging' : 'AP Aging'}
+        subtitle="Aged from the due date (or the document date) to today."
+        action={<SaveReportButton path={`/reports/${kind}-aging`} />}
+      />
       {data && (
         <div className="space-y-3">
           <table className="report-table max-w-3xl">

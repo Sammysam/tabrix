@@ -1,4 +1,4 @@
-// App Store screenshots: signs in to a running TallyCheck server (normally the demo company,
+// App Store screenshots: signs in to a running Tabrix server (normally the demo company,
 // docs/demo/README.md) in a headless Chrome / Edge and captures the main screens at exactly
 // 2880 x 1800 (1440 x 900 at 2x), the Mac App Store's largest screenshot size.
 //

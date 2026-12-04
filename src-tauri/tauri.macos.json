@@ -9,7 +9,7 @@
       "icons/icon-512.png"
     ],
     "externalBin": [
-      "../target/sidecar/tallycheck-mcp"
+      "../target/sidecar/tabrix-mcp"
     ],
     "resources": {
       "../frontend/dist/": "frontend/",

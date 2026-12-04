@@ -10,7 +10,9 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 /// Where released versions are announced: the `latest.json` of the newest GitHub release.
 /// `ACCOUNTING_UPDATE_URL` overrides it (tests and staging); an update must still carry a valid
 /// signature either way.
-const UPDATE_FEED: Option<&str> = Some("https://github.com/Sammysam/tallycheck/releases/latest/download/latest.json");
+/// D90: the repository was renamed from `Sammysam/tallycheck`; copies built before still ask the
+/// old address, which GitHub forwards here.
+const UPDATE_FEED: Option<&str> = Some("https://github.com/Sammysam/tabrix/releases/latest/download/latest.json");
 
 pub fn feed_url() -> Option<Url> {
     let raw = std::env::var("ACCOUNTING_UPDATE_URL").ok().filter(|v| !v.trim().is_empty());
@@ -63,7 +65,7 @@ impl Updater for TauriUpdater {
     fn install(&self) -> UpdateFuture<UpdateInfo> {
         let (app, feed) = (self.app.clone(), self.feed.clone());
         Box::pin(async move {
-            let update = find(&app, &feed).await?.ok_or_else(|| "TallyCheck is up to date.".to_string())?;
+            let update = find(&app, &feed).await?.ok_or_else(|| "Tabrix is up to date.".to_string())?;
             // `download` checks the signature; nothing runs unless it verifies.
             let bytes = update.download(|_, _| {}, || {}).await.map_err(explain)?;
             let found = info(&update);

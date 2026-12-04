@@ -195,11 +195,10 @@ async fn scheduled_backups_need_a_password_and_keep_the_newest() -> BackupResult
     assert!(schedule::run_if_due(&i.db, i.data()).await.is_none(), "not due again within a day");
     let dir = dest.path().join(schedule::SCHEDULED_DIR);
     let made: Vec<_> = fs::read_dir(&dir)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
-    assert!(made.iter().all(|n| n.starts_with("TallyCheck-backup-")), "{made:?}");
-    // Copies made before D76 carry the old name and are still pruned, oldest first.
-    for stamp in ["20200101-000000", "20200102-000000"] {
-        fs::write(dir.join(format!("cenango-accounting-{stamp}.qbak")), b"old")?;
-    }
+    assert!(made.iter().all(|n| n.starts_with("Tabrix-backup-")), "{made:?}");
+    // Copies made before D76 and D90 carry the old names and are still pruned, oldest first.
+    fs::write(dir.join("cenango-accounting-20200101-000000.qbak"), b"old")?;
+    fs::write(dir.join("TallyCheck-backup-20200102-000000.qbak"), b"old")?;
     fs::write(dir.join("my-own-copy.qbak"), b"keep me")?;
     let removed = schedule::prune(&dir, 2)?;
     assert_eq!(removed.len(), 1);

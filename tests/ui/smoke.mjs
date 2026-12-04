@@ -204,7 +204,7 @@ try {
     await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: keyDir });
     await clickText('Save as file');
     await waitFor(`document.body.innerText.includes('Saved in your Downloads folder')`, 'saved message');
-    const keyFile = join(keyDir, 'TallyCheck recovery key - admin@example.com.txt');
+    const keyFile = join(keyDir, 'Tabrix recovery key - admin@example.com.txt');
     for (let i = 0; i < 50 && !existsSync(keyFile); i++) await sleep(100);
     if (!existsSync(keyFile)) throw new Error('recovery key file not saved');
     if (!readFileSync(keyFile, 'utf8').includes(recoveryKey)) throw new Error('recovery key file has no key');

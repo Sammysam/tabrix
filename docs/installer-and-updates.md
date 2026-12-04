@@ -8,13 +8,13 @@ npm ci                 # pinned Tauri CLI only
 npm run installer      # = build cenango-mcp, then tauri build with src-tauri/tauri.installer.json
 ```
 
-The result is `target\release\bundle\nsis\TallyCheck_<version>_x64-setup.exe`:
+The result is `target\release\bundle\nsis\Tabrix_<version>_x64-setup.exe`:
 
 * An NSIS installer for the current Windows user, so no administrator rights are needed. The React app ships as a resource; the API server is inside the executable.
 * D41: `cenango-mcp.exe` (the Claude connector) is installed next to the app, as a resource added by `src-tauri/tauri.installer.json`; development builds do not need it.
 * First start on a new PC: the app has no users, so it shows **Create administrator**. That screen works only on the PC itself and disappears once the first account exists (D17).
 * The WebView2 bootstrapper is embedded. On Windows 10/11, WebView2 is normally present already. On a PC without it and without internet, use Microsoft's offline WebView2 installer once.
-* The data folder `%LOCALAPPDATA%\TallyCheckData` (separate from the program folder `%LOCALAPPDATA%\TallyCheck`) is **not** touched by install, upgrade or uninstall. A PC set up before the rename keeps its `%LOCALAPPDATA%\CenangoAccounting` folder, which TallyCheck goes on using where it is (D46).
+* The data folder `%LOCALAPPDATA%\TabrixData`, or an existing `TallyCheckData` (D90) (separate from the program folder `%LOCALAPPDATA%\Tabrix`) is **not** touched by install, upgrade or uninstall. A PC set up before the rename keeps its `%LOCALAPPDATA%\CenangoAccounting` folder, which Tabrix goes on using where it is (D46).
 
 ## Code signing
 
@@ -25,7 +25,7 @@ An unsigned installer works, but Windows SmartScreen warns about it. Signing nee
 
   ```
   signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /sha1 <thumbprint> ^
-    "target\release\bundle\nsis\TallyCheck_<version>_x64-setup.exe"
+    "target\release\bundle\nsis\Tabrix_<version>_x64-setup.exe"
   ```
 
 No certificate is available to this project, so the installers built here are **unsigned**.
@@ -35,7 +35,7 @@ No certificate is available to this project, so the installers built here are **
 | Situation | How it works |
 |---|---|
 | Daily work | Fully offline after installation. Only the update check goes online (below). |
-| In-app update (D45) | When an Administrator opens TallyCheck on the main PC, the app quietly checks the release page. A newer version shows **Update to x.y.z** in the status bar; **Help → Check for updates…** checks on request. **Update** downloads the new installer, verifies its signature, closes the database, installs and opens the new version. No internet: nothing is shown; the app works as before. |
+| In-app update (D45) | When an Administrator opens Tabrix on the main PC, the app quietly checks the release page. A newer version shows **Update to x.y.z** in the status bar; **Help → Check for updates…** checks on request. **Update** downloads the new installer, verifies its signature, closes the database, installs and opens the new version. No internet: nothing is shown; the app works as before. |
 | LAN clients | They load the app from the main PC, so they follow it; only the main PC updates. |
 | Offline PCs | Run the newer installer from a USB stick. It replaces the program and keeps the data. |
 | Every upgrade | At the next start the database is copied to `pre-upgrade\` before any migration runs. |
@@ -53,7 +53,7 @@ so it was not installed." This is separate from Windows code signing (see above)
   project. Without them no further update can be published: installed copies would have to be
   updated by hand with a new installer that carries a new public key.
 * Anyone holding the key can publish an update every installation accepts. Keep it to the people
-  who release TallyCheck.
+  who release Tabrix.
 
 ### Publishing a release
 
@@ -63,14 +63,14 @@ so it was not installed." This is separate from Windows code signing (see above)
    (`createUpdaterArtifacts` is switched off for that build), then signs the finished installer
    with `npx tauri signer sign` — the only command that gets the key — and writes `latest.json`
    next to it. npm packages, cargo build scripts and the Tauri build never see the key.
-3. Upload `TallyCheck_<version>_x64-setup.exe` to the download address and replace the
+3. Upload `Tabrix_<version>_x64-setup.exe` to the download address and replace the
    `latest.json` that the app's feed points at.
 
 The feed address is `UPDATE_FEED` in `src-tauri/src/updates.rs`:
-`https://github.com/Sammysam/tallycheck/releases/latest/download/latest.json` — the `latest.json` attached to the newest
-GitHub release of <https://github.com/Sammysam/tallycheck>. So a release is: create a GitHub release (tag `v<version>`),
-attach `TallyCheck_<version>_x64-setup.exe` and `latest.json` (step 2 with
-`--download-base https://github.com/Sammysam/tallycheck/releases/download/v{version}`), and publish it as the latest
+`https://github.com/Sammysam/tabrix/releases/latest/download/latest.json` — the `latest.json` attached to the newest
+GitHub release of <https://github.com/Sammysam/tabrix>. So a release is: create a GitHub release (tag `v<version>`),
+attach `Tabrix_<version>_x64-setup.exe` and `latest.json` (step 2 with
+`--download-base https://github.com/Sammysam/tabrix/releases/download/v{version}`), and publish it as the latest
 release. `ACCOUNTING_UPDATE_URL` overrides the feed for testing (a debug build also accepts http).
 
 Before any update: make a backup (*File → Backup and restore…*) and keep it off the PC.

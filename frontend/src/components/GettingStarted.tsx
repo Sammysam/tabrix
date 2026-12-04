@@ -25,6 +25,7 @@ const write = (k: string, v: string) => {
 export default function GettingStarted() {
   const [items, setItems] = useState<Item[] | null>(null);
   const [hidden, setHidden] = useState(read(HIDDEN) === '1');
+  const [showDone, setShowDone] = useState(false);
 
   useEffect(() => {
     if (hidden) return;
@@ -70,19 +71,31 @@ export default function GettingStarted() {
   if (hidden || !items || items.length === 0) return null;
   const done = items.filter((i) => i.done).length;
   if (done === items.length) return null;
+  // Finished steps fold away so the open ones (and the figures below) come first.
+  const shown = showDone ? items : items.filter((i) => !i.done);
 
   return (
     <div className="mb-3 bg-white border border-[#e0e0e0] rounded-md" aria-label="Getting started">
       <div className="px-4 py-2.5 border-b border-[#eee] flex items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-gray-800">Getting started</p>
-          <p className="text-xs text-gray-500">{done} of {items.length} done</p>
+          <p className="text-xs text-gray-500">
+            {done} of {items.length} done
+            {done > 0 && (
+              <>
+                {' · '}
+                <button type="button" className="btn-link text-xs" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
+                  {showDone ? 'Hide finished steps' : `Show ${done} finished`}
+                </button>
+              </>
+            )}
+          </p>
         </div>
         <button type="button" className="btn-link text-xs" onClick={() => { write(HIDDEN, '1'); setHidden(true); }}>Hide this list</button>
       </div>
       <div className="h-1 bg-[#f1f1f1]"><div className="h-1 bg-orange-500 transition-all" style={{ width: `${(done / items.length) * 100}%` }} /></div>
       <ul className="divide-y divide-[#f1f1f1]">
-        {items.map((i) => (
+        {shown.map((i) => (
           <li key={i.key} className="px-4 py-2 flex items-center gap-3">
             {i.done ? <CheckCircle2 size={18} className="text-green-600 shrink-0" aria-label="Done" /> : <Circle size={18} className="text-gray-300 shrink-0" aria-label="To do" />}
             <div className="flex-1 min-w-0">

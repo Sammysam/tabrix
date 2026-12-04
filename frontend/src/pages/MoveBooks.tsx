@@ -301,7 +301,7 @@ export default function MoveBooks() {
             <h3 className="text-sm font-semibold text-gray-800 mb-2">How do you want to start?</h3>
             <div className="grid gap-2 sm:grid-cols-2 mb-4" role="radiogroup" aria-label="How to start">
               {([
-                ['quick', 'Quick start (a few minutes)', 'No files needed. Type your bank balances, who owes you, whom you owe, and anything else the business owns or owes. Best if your old system is custom-made or you just want to try TallyCheck.'],
+                ['quick', 'Quick start (a few minutes)', 'No files needed. Type your bank balances, who owes you, whom you owe, and anything else the business owns or owes. Best if your old system is custom-made or you just want to try Tabrix.'],
                 ['files', 'From your old system’s files', 'Upload the trial balance and, if you have them, the account list, unpaid invoices and bills, customers and vendors exported from QuickBooks, Xero, Tally or Excel.'],
               ] as const).map(([value, title, text]) => (
                 <button
@@ -319,7 +319,7 @@ export default function MoveBooks() {
             </div>
             <p className="text-sm text-gray-700 mb-3">
               Pick a <b>cut-over date</b>, usually the last day of a month: the balances are as at the end of that day, and
-              TallyCheck carries on from the next day. Unpaid invoices and bills come in one by one, so they can be paid here
+              Tabrix carries on from the next day. Unpaid invoices and bills come in one by one, so they can be paid here
               as usual, and everything is checked to add up before anything is saved.
             </p>
             <div className="grid gap-3 sm:grid-cols-3">
@@ -413,7 +413,7 @@ export default function MoveBooks() {
                       <Upload size={14} /> {reading === s.key ? 'Reading…' : f ? 'Choose another file' : 'Choose file'}
                       <input type="file" className="hidden" accept=".csv,.txt,.xlsx,.xlsm,.xls,.ods" onChange={choose(s.key)} disabled={reading !== null} />
                     </label>
-                    <button type="button" className="text-xs text-blue-700 hover:underline inline-flex items-center gap-1" onClick={() => download(`${s.label}.csv`, sampleCsv(s))}>
+                    <button type="button" className="text-xs report-link inline-flex items-center gap-1" onClick={() => download(`${s.label}.csv`, sampleCsv(s))}>
                       <Download size={12} /> Template
                     </button>
                     {f && <button type="button" className="text-xs text-gray-600 hover:underline" onClick={() => setFiles((x) => { const n = { ...x }; delete n[s.key]; return n; })}>Remove</button>}
@@ -467,21 +467,21 @@ export default function MoveBooks() {
 
       {step === 'accounts' && (
         <section className="card">
-          <h3 className="text-sm font-semibold text-gray-800 mb-1">Match each {source} account to a TallyCheck account</h3>
+          <h3 className="text-sm font-semibold text-gray-800 mb-1">Match each {source} account to a Tabrix account</h3>
           <p className="text-xs text-gray-600 mb-3">
             Matches are suggested by name; anything without a match is created with the code shown. Receivables must go to
             1100 Accounts Receivable and payables to 2000 Accounts Payable, so the unpaid invoices and bills can stand in for them.
           </p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-gray-500"><th className="py-1">{source} account</th><th>Balance</th><th>TallyCheck account</th><th>Code</th><th>Name</th><th>Type</th></tr></thead>
+              <thead><tr className="text-left text-xs text-gray-500"><th className="py-1">{source} account</th><th>Balance</th><th>Tabrix account</th><th>Code</th><th>Name</th><th>Type</th></tr></thead>
               <tbody>
                 {choices.map((c, i) => (
                   <tr key={c.key} className="border-t border-gray-100 align-top">
                     <td className="py-1.5 pr-2">{c.key}{c.typeText && <div className="text-xs text-gray-500">{c.typeText}</div>}</td>
                     <td className="pr-2 text-xs text-gray-600 whitespace-nowrap">{tbAmount.get(norm(c.key)) ?? ''}</td>
                     <td className="pr-2">
-                      <select className="w-full" value={c.accountId} onChange={(e) => setChoice(i, { accountId: e.target.value })} aria-label={`TallyCheck account for ${c.key}`}>
+                      <select className="w-full" value={c.accountId} onChange={(e) => setChoice(i, { accountId: e.target.value })} aria-label={`Tabrix account for ${c.key}`}>
                         <option value="">+ Create a new account</option>
                         {existing.filter((a) => a.isActive).map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
                       </select>
@@ -583,10 +583,10 @@ export default function MoveBooks() {
           <p className="text-sm text-green-700 flex items-center gap-1.5 mb-2"><CheckCircle2 size={16} /> {outcome.name.replace(/\d{4}-\d{2}-\d{2}/g, (d) => fmtDate(d))}.</p>
           <ul className="text-sm list-disc pl-5 space-y-1 mb-3">
             {mode === 'quick'
-              ? <li>See where the business stands on the <Link className="text-blue-700 hover:underline" to="/reports/balance-sheet">Balance Sheet</Link> as of {fmtDate(cutover)}.</li>
-              : <li>Open the <Link className="text-blue-700 hover:underline" to="/reports/trial-balance">Trial Balance</Link> as of {fmtDate(cutover)} and compare it with the old system’s.</li>}
-            <li>The unpaid invoices and bills are on the <Link className="text-blue-700 hover:underline" to="/invoices">Invoices</Link> and <Link className="text-blue-700 hover:underline" to="/bills">Bills</Link> screens, ready to be paid.</li>
-            <li>Then <Link className="text-blue-700 hover:underline" to="/settings?tab=closing">lock the books</Link> through {fmtDate(cutover)}, so nothing is changed before the cut-over by mistake.</li>
+              ? <li>See where the business stands on the <Link className="report-link" to="/reports/balance-sheet">Balance Sheet</Link> as of {fmtDate(cutover)}.</li>
+              : <li>Open the <Link className="report-link" to="/reports/trial-balance">Trial Balance</Link> as of {fmtDate(cutover)} and compare it with the old system’s.</li>}
+            <li>The unpaid invoices and bills are on the <Link className="report-link" to="/invoices">Invoices</Link> and <Link className="report-link" to="/bills">Bills</Link> screens, ready to be paid.</li>
+            <li>Then <Link className="report-link" to="/settings?tab=closing">lock the books</Link> through {fmtDate(cutover)}, so nothing is changed before the cut-over by mistake.</li>
           </ul>
           <div className="flex gap-2">
             <button className="btn btn-primary" onClick={() => navigate('/')}>Go to my dashboard</button>

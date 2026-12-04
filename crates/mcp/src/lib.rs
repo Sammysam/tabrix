@@ -1,14 +1,16 @@
-//! D41: TallyCheck's MCP server (integrations plan, phase 5), built as `tallycheck-mcp.exe` and,
-//! for connections set up before the rename, `cenango-mcp.exe` (the same program).
+//! D41: Tabrix's MCP server (integrations plan, phase 5), built as `tabrix-mcp.exe` (D90) and, for
+//! connections set up before the renames, `tallycheck-mcp.exe` and `cenango-mcp.exe` (the same
+//! program).
 //!
 //! Claude (Claude Desktop, Claude Code) starts this program and talks to it over stdin / stdout
 //! (MCP: JSON-RPC 2.0, one message per line). It calls the running app on this PC with a key made
 //! under Settings → Integrations → Claude:
 //!
-//! * `TALLYCHECK_API_KEY` — the key (cak_…). Required.
-//! * `TALLYCHECK_API_URL` — the app, default `http://127.0.0.1:47800`.
+//! * `TABRIX_API_KEY` — the key (cak_…). Required.
+//! * `TABRIX_API_URL` — the app, default `http://127.0.0.1:47800`.
 //!
-//! The older names `CENANGO_API_KEY` / `CENANGO_API_URL` still work when the new ones are not set.
+//! The older names `TALLYCHECK_API_KEY` / `TALLYCHECK_API_URL` and `CENANGO_API_KEY` /
+//! `CENANGO_API_URL` still work when the new ones are not set.
 //!
 //! The key decides what Claude may do: read the books (always), and create DRAFT invoices, bills,
 //! customers and vendors (only if the key allows it). Posting, paying, voiding and deleting stay in

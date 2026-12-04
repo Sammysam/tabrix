@@ -74,12 +74,12 @@ export default function ClaudePanel({ onBack }: { onBack: () => void }) {
     setRevoking(null);
   };
 
-  const exe = setup?.mcpPath ?? 'C:\\Users\\<you>\\AppData\\Local\\TallyCheck\\tallycheck-mcp.exe';
+  const exe = setup?.mcpPath ?? 'C:\\Users\\<you>\\AppData\\Local\\Tabrix\\tabrix-mcp.exe';
   const desktopConfig = (key: string) => JSON.stringify({
-    mcpServers: { tallycheck: { command: exe, env: { TALLYCHECK_API_KEY: key, TALLYCHECK_API_URL: setup?.apiUrl ?? 'http://127.0.0.1:47800' } } },
+    mcpServers: { tabrix: { command: exe, env: { TABRIX_API_KEY: key, TABRIX_API_URL: setup?.apiUrl ?? 'http://127.0.0.1:47800' } } },
   }, null, 2);
   const codeCommand = (key: string) =>
-    `claude mcp add tallycheck -e TALLYCHECK_API_KEY=${key} -e TALLYCHECK_API_URL=${setup?.apiUrl ?? 'http://127.0.0.1:47800'} -- "${exe}"`;
+    `claude mcp add tabrix -e TABRIX_API_KEY=${key} -e TABRIX_API_URL=${setup?.apiUrl ?? 'http://127.0.0.1:47800'} -- "${exe}"`;
   const live = keys.filter((k) => !k.revokedAt);
 
   return (
@@ -126,7 +126,7 @@ export default function ClaudePanel({ onBack }: { onBack: () => void }) {
             </tbody>
           </table>
         )}
-        {live.length > 0 && !setup?.mcpFound && <p className="text-[11px] text-amber-800 mt-2">The Claude connector program (tallycheck-mcp.exe) was not found next to the app. It is installed with the next version of the app.</p>}
+        {live.length > 0 && !setup?.mcpFound && <p className="text-[11px] text-amber-800 mt-2">The Claude connector program (tabrix-mcp.exe) was not found next to the app. It is installed with the next version of the app.</p>}
       </section>
 
       {creating && (

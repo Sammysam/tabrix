@@ -6,6 +6,7 @@
 //! pointing at a missing file. Old files are removed only after the row change committed.
 
 pub mod docs;
+pub mod idtypes;
 pub mod records;
 pub mod salaries;
 

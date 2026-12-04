@@ -237,7 +237,7 @@ export interface ExistingAccount { id: string; code: string; name: string; type:
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-/** The TallyCheck account an old account most likely is, or none (create it). */
+/** The Tabrix account an old account most likely is, or none (create it). */
 export function suggestAccount(key: string, typeText: string, accounts: ExistingAccount[]): ExistingAccount | undefined {
   const active = accounts.filter((a) => a.isActive);
   const { code, name } = splitNumber(key);

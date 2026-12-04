@@ -1,6 +1,6 @@
 # Code of Conduct
 
-TallyCheck is built for small businesses and the people who keep their books. We want everyone
+Tabrix is built for small businesses and the people who keep their books. We want everyone
 who uses, discusses or contributes to it to feel welcome, whatever their experience, country,
 language, background or identity.
 
@@ -46,4 +46,4 @@ code. Decisions are explained to the people involved.
 ## Credit
 
 This code follows the principles of the
-[Contributor Covenant](https://www.contributor-covenant.org/), adapted for TallyCheck.
+[Contributor Covenant](https://www.contributor-covenant.org/), adapted for Tabrix.

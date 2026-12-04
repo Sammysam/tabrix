@@ -16,10 +16,11 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "qbak";
-/// D76: backups are named after the product. Files made before keep their old name
-/// ([`LEGACY_FILE_PREFIX`]); both are recognised when old scheduled copies are removed.
-pub const FILE_PREFIX: &str = "TallyCheck-backup-";
-pub const LEGACY_FILE_PREFIX: &str = "cenango-accounting-";
+/// D76 / D90: backups are named after the product. Files made before keep their old names
+/// ([`LEGACY_FILE_PREFIXES`]: TallyCheck, then Cenango Accounting); all are recognised when old
+/// scheduled copies are removed.
+pub const FILE_PREFIX: &str = "Tabrix-backup-";
+pub const LEGACY_FILE_PREFIXES: [&str; 2] = ["TallyCheck-backup-", "cenango-accounting-"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

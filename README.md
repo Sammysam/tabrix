@@ -1,9 +1,9 @@
 <div align="center">
 
-<a href="https://tallycheck.io">
+<a href="https://tabrix.io">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.png">
-    <img src="docs/images/logo.png" alt="TallyCheck" width="360">
+    <img src="docs/images/logo.png" alt="Tabrix" width="360">
   </picture>
 </a>
 
@@ -11,25 +11,25 @@
 
 Run it offline on a Windows PC or MacOS.
 
-[![Download](https://img.shields.io/badge/Download-tallycheck.io-F97316?style=for-the-badge)](https://tallycheck.io/download)
-[![Latest release](https://img.shields.io/github/v/release/Sammysam/tallycheck?style=for-the-badge&color=0F172A&label=Release)](https://github.com/Sammysam/tallycheck/releases/latest)
+[![Download](https://img.shields.io/badge/Download-tabrix.io-F97316?style=for-the-badge)](https://tabrix.io/download)
+[![Latest release](https://img.shields.io/github/v/release/Sammysam/tabrix?style=for-the-badge&color=0F172A&label=Release)](https://github.com/Sammysam/tabrix/releases/latest)
 
-[![CI](https://github.com/Sammysam/tallycheck/actions/workflows/ci.yml/badge.svg)](https://github.com/Sammysam/tallycheck/actions/workflows/ci.yml)
+[![CI](https://github.com/Sammysam/tabrix/actions/workflows/ci.yml/badge.svg)](https://github.com/Sammysam/tabrix/actions/workflows/ci.yml)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-11%2B-000000?logo=apple&logoColor=white)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue)](#license)
 
-[Website](https://tallycheck.io) · [Download](https://tallycheck.io/download) · [Install guide](docs/INSTALL.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
+[Website](https://tabrix.io) · [Download](https://tabrix.io/download) · [Install guide](docs/INSTALL.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
 
 <br>
 
-<img src="docs/images/dashboard.png" alt="TallyCheck dashboard: revenue and expenses by month, receivables, payables and overdue items" width="100%">
+<img src="docs/images/dashboard.png" alt="Tabrix dashboard: revenue and expenses by month, receivables, payables and overdue items" width="100%">
 
 </div>
 
 <br>
 
-## Why TallyCheck
+## Why Tabrix
 
 | | |
 |---|---|
@@ -76,30 +76,30 @@ Run it offline on a Windows PC or MacOS.
 
 ## How it works
 
-This repository is **TallyCheck Desktop**. Everything runs on the user's own computer: a Tauri 2
+This repository is **Tabrix Desktop**. Everything runs on the user's own computer: a Tauri 2
 window around an embedded Rust server (Axum + SQLite) that serves the React frontend. No cloud
 account, no database server and no internet connection are needed.
 
 ## Download
 
-**[tallycheck.io/download](https://tallycheck.io/download)** has the current version for every
+**[tabrix.io/download](https://tabrix.io/download)** has the current version for every
 platform.
 
-- **Windows:** the installer from [tallycheck.io/download](https://tallycheck.io/download) or
-  [Releases](https://github.com/Sammysam/tallycheck/releases), or the Microsoft Store. Install
+- **Windows:** the installer from [tabrix.io/download](https://tabrix.io/download) or
+  [Releases](https://github.com/Sammysam/tabrix/releases), or the Microsoft Store. Install
   guide: [docs/INSTALL.md](docs/INSTALL.md).
 - **macOS 11 or later** (Apple silicon and Intel): see [docs/macos.md](docs/macos.md).
 
 ## Privacy (GDPR and California)
 
-TallyCheck Desktop keeps the books on the user's own computer: no accounts, analytics, telemetry
+Tabrix Desktop keeps the books on the user's own computer: no accounts, analytics, telemetry
 or advertising, and Cenango never receives the data. It goes online only for the update check and
 for connectors the user switches on.
 
 - [PRIVACY.md](PRIVACY.md): the privacy policy for the desktop app.
 - [docs/privacy-compliance.md](docs/privacy-compliance.md): GDPR and CCPA / CPRA checklist — what
   is in place, what is planned in the app, and what Cenango must do for the website and
-  TallyCheck Web.
+  Tabrix Web.
 - Privacy questions: info@tallycheck.io.
 
 ## Repository layout
@@ -118,7 +118,7 @@ crates/payroll       Sri Lankan and US payroll
 crates/backup        encrypted backups, verification, staged restore, schedule
 crates/importer      one-time import from the PostgreSQL web edition
 crates/integrations  Shopify, WooCommerce, PayPal and Stripe connectors
-crates/mcp           the Claude (MCP) connector, tallycheck-mcp
+crates/mcp           the Claude (MCP) connector, tabrix-mcp
 crates/api-server    HTTP routes, validation, middleware, accounting-server binary
 src-tauri            desktop shell, installer, macOS bundle and MSIX settings
 frontend             React frontend (Vite)
@@ -168,8 +168,8 @@ Actions runs them on Windows and macOS for every push ([docs/ci-cd.md](docs/ci-c
 
 Data lives in a per-user folder, never in the program folder:
 
-- Windows: `%LOCALAPPDATA%\TallyCheckData`
-- macOS: `~/Library/Application Support/TallyCheckData`
+- Windows: `%LOCALAPPDATA%\TabrixData` (`TallyCheckData` on PCs set up before the rename)
+- macOS: `~/Library/Application Support/TabrixData` (`TallyCheckData` on Macs set up before the rename)
 
 `ACCOUNTING_DATA_DIR` overrides it. The folder holds `accounting.db` (+ WAL files), `secrets/`
 (keys protected by Windows DPAPI or the macOS Keychain), `files/`, `logs/` and an optional
@@ -207,7 +207,7 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 Copyright (C) 2026 Cenango (Pvt) Ltd.
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE)
-(`MIT OR Apache-2.0`), at your option. The TallyCheck and Cenango names and logos are not
+(`MIT OR Apache-2.0`), at your option. The Tabrix and Cenango names and logos are not
 licensed; see [NOTICE](NOTICE). Privacy policy: [PRIVACY.md](PRIVACY.md).
 
 Third-party libraries and their licenses: `THIRD-PARTY-NOTICES.txt`, regenerated by

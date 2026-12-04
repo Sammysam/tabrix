@@ -253,7 +253,7 @@ export default function Payroll() {
             header: 'Month',
             accessor: (r) => (
               <button className="text-left group" onClick={() => navigate(`/payroll/${r.id}`)}>
-                <div className="font-medium text-gray-900 group-hover:text-blue-700">{periodLabel(r.period)}</div>
+                <div className="font-medium text-gray-900 group-hover:text-orange-700">{periodLabel(r.period)}</div>
                 <div className="text-xs text-gray-400 font-mono">{r.runNumber}</div>
               </button>
             ),

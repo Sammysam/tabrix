@@ -12,9 +12,11 @@ import UsTaxSection from '../components/UsTaxSection';
 import { usePayrollCountry } from '../lib/usPayroll';
 import { useAuth } from '../contexts/AuthContext';
 import { region } from '../lib/region';
+import { COUNTRIES } from '../lib/countries';
 import { askConfirm } from '../lib/confirm';
 import { toast } from '../lib/toast';
 import {
+  ID_TYPE_LABEL,
   CATEGORY_LABEL,
   EMPLOYMENT_TYPE_LABEL,
   STATUS_LABEL,
@@ -257,7 +259,7 @@ export default function EmployeeProfile() {
   if (!profile) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+        <div className="w-6 h-6 border-2 border-orange-600 border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
@@ -345,7 +347,8 @@ export default function EmployeeProfile() {
                   <Field label="Join date" value={profile.joinDate} />
                   <Field label="Employment type" value={region().country === 'US' && profile.employmentType === 'CONTRACT' ? 'Contractor (not on payroll)' : EMPLOYMENT_TYPE_LABEL[profile.employmentType] ?? profile.employmentType} />
                   {region().country !== 'US' && <Field label="EPF member no." value={profile.epfNumber} />}
-                  {region().country !== 'US' && <Field label="National ID" value={profile.nationalId} />}
+                  <Field label="Country" value={COUNTRIES.find((c) => c.code === profile.country)?.name ?? profile.country} />
+                  <Field label={profile.idType ? ID_TYPE_LABEL[profile.idType] : 'ID number'} value={profile.nationalId} />
                   {profile.resignedDate && <Field label="Resigned" value={profile.resignedDate} />}
                   <Field label="Documents on file" value={String(profile.documents.filter((d) => d.isCurrent).length)} />
                   {profile.notes && (

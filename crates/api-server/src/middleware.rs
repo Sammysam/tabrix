@@ -113,10 +113,14 @@ pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) 
     let method = req.method().clone();
     let path_and_query = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
     let mutating = matches!(method, Method::POST | Method::PATCH | Method::PUT | Method::DELETE);
-    // D37 / D59: reading a file and previewing an import or a conversion change nothing.
+    // D37 / D59: reading a file and previewing an import or a conversion change nothing; nor does a
+    // question to the AI assistant (its answer is streamed).
     let read_only = path_and_query.starts_with("/api/imports/read")
         || path_and_query.starts_with("/api/imports/preview")
-        || path_and_query.starts_with("/api/conversions/preview");
+        || path_and_query.starts_with("/api/conversions/preview")
+        || path_and_query.starts_with("/api/assistant/chat")
+        || path_and_query.starts_with("/api/assistant/warm")
+        || path_and_query.starts_with("/api/assistant/feedback");
     if !mutating || !path_and_query.starts_with("/api/") || path_and_query.contains("/auth/") || read_only {
         return next.run(req).await;
     }

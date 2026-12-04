@@ -2,7 +2,7 @@
 //! the server's `/api/system/update` routes, like the direct build's updater (D45). Only the
 //! Microsoft Store is contacted, only when an Administrator opens the app or asks, and with no
 //! internet the check fails quietly. The Store downloads the update (its own window may ask to
-//! confirm); then the server and database are closed, the Store installs it and TallyCheck opens
+//! confirm); then the server and database are closed, the Store installs it and Tabrix opens
 //! the new version. A copy not installed from the Store (a test package) finds no update.
 
 use api_server::updates::{UpdateFuture, UpdateInfo, Updater};
@@ -34,7 +34,7 @@ impl Updater for StoreUpdater {
         let app = self.app.clone();
         let hwnd = window(&app);
         Box::pin(async move {
-            // Downloaded while TallyCheck still runs; nothing is installed yet.
+            // Downloaded while Tabrix still runs; nothing is installed yet.
             let found = blocking(move || imp::download(hwnd)).await?;
             // Let the answer reach the page, close the database, then let the Store install it.
             std::thread::spawn(move || {
@@ -80,7 +80,7 @@ mod imp {
         if hwnd != 0 {
             // A desktop app tells the Store which window its own windows belong to.
             let init: IInitializeWithWindow = ctx.cast()?;
-            // SAFETY: `hwnd` is TallyCheck's own main window.
+            // SAFETY: `hwnd` is Tabrix's own main window.
             unsafe { init.Initialize(HWND(hwnd as *mut c_void))? };
         }
         Ok(ctx)
@@ -106,7 +106,7 @@ mod imp {
             StorePackageUpdateState::Completed => Ok(()),
             StorePackageUpdateState::Canceled => Err("The update was cancelled.".into()),
             StorePackageUpdateState::OtherError | StorePackageUpdateState::ErrorLowBattery => {
-                Err("The Microsoft Store could not update TallyCheck. Try again later.".into())
+                Err("The Microsoft Store could not update Tabrix. Try again later.".into())
             }
             StorePackageUpdateState::ErrorWiFiRecommended | StorePackageUpdateState::ErrorWiFiRequired => {
                 Err("The Microsoft Store wants a Wi-Fi connection for this update.".into())
@@ -138,7 +138,7 @@ mod imp {
         let ctx = context(hwnd).map_err(log)?;
         let ups = pending(&ctx).map_err(log)?;
         if ups.Size().map_err(log)? == 0 {
-            return Err("TallyCheck is up to date.".into());
+            return Err("Tabrix is up to date.".into());
         }
         let found = info(&ups).map_err(log)?;
         let list: IIterable<StorePackageUpdate> = ups.cast().map_err(log)?;
@@ -148,7 +148,7 @@ mod imp {
     }
 
     pub fn install(hwnd: isize) -> Result<(), String> {
-        // If Windows closes TallyCheck to replace it, it opens it again afterwards.
+        // If Windows closes Tabrix to replace it, it opens it again afterwards.
         // SAFETY: no command line and no flags.
         let _ = unsafe { RegisterApplicationRestart(PCWSTR::null(), REGISTER_APPLICATION_RESTART_FLAGS(0)) };
         let ctx = context(hwnd).map_err(|e| e.to_string())?;
@@ -174,10 +174,10 @@ mod imp {
             Ok(family) => {
                 let target = format!("shell:AppsFolder\\{family}!TallyCheck");
                 if let Err(e) = std::process::Command::new("explorer.exe").arg(target).spawn() {
-                    tracing::warn!("could not open the updated TallyCheck: {e}");
+                    tracing::warn!("could not open the updated Tabrix: {e}");
                 }
             }
-            Err(e) => tracing::warn!("no package identity to open the updated TallyCheck: {e}"),
+            Err(e) => tracing::warn!("no package identity to open the updated Tabrix: {e}"),
         }
     }
 }

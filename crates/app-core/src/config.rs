@@ -4,7 +4,7 @@
 //!
 //! | Setting | config.toml | Environment | Default |
 //! |---|---|---|---|
-//! | data directory | — | `ACCOUNTING_DATA_DIR` | `%LOCALAPPDATA%\TallyCheckData` (or the older `CenangoAccounting`, D46); Microsoft Store build: `%USERPROFILE%\TallyCheckData` (D55); macOS: `~/Library/Application Support/TallyCheckData` (D53) |
+//! | data directory | — | `ACCOUNTING_DATA_DIR` | `%LOCALAPPDATA%\TabrixData` (or an existing `TallyCheckData` / `CenangoAccounting`, D90 / D46); Microsoft Store build: `%USERPROFILE%\TabrixData` (D55); macOS: `~/Library/Application Support/TabrixData` (D53) |
 //! | bind address | `bind_address` | `ACCOUNTING_BIND` | `127.0.0.1` |
 //! | port | `port` | `ACCOUNTING_PORT` | `47800` |
 //! | LAN access | `lan_enabled` | `ACCOUNTING_LAN` | `false` |
@@ -17,19 +17,21 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_PORT: u16 = 47800;
-/// The data folder under `%LOCALAPPDATA%` (D46). Not `TallyCheck`: that is where the installer
+/// The data folder under `%LOCALAPPDATA%` (D90; D46). Not `Tabrix`: that is where the installer
 /// puts the program, and an uninstall or update would take the books with it. Installations from
-/// before the rename keep their `CenangoAccounting` folder: it is used as it is, never moved or
-/// copied.
-pub const APP_DIR_NAME: &str = "TallyCheckData";
-pub const LEGACY_APP_DIR_NAME: &str = "CenangoAccounting";
+/// before a rename keep their folder — `TallyCheckData` (D46–D89), or the even older
+/// `CenangoAccounting` — and it is used as it is, never moved or copied.
+pub const APP_DIR_NAME: &str = "TabrixData";
+pub const LEGACY_APP_DIR_NAME: &str = "TallyCheckData";
+pub const OLDEST_APP_DIR_NAME: &str = "CenangoAccounting";
 /// Set at *build* time only, for package tests: the test build uses this folder alone, so a test
 /// install never opens a real company's books.
 const TEST_APP_DIR_NAME: Option<&str> = option_env!("ACCOUNTING_APP_DIR_NAME");
 /// D55: set at *build* time by `tools/build_msix.py`. A Microsoft Store (MSIX) app's writes to
 /// AppData go to a private copy that Windows deletes on uninstall, and the Store refused the
 /// restricted capability that would have excluded the data folder. The Store build therefore
-/// keeps the books in the user's own folder (`%USERPROFILE%\TallyCheckData`), which MSIX does
+/// keeps the books in the user's own folder (`%USERPROFILE%\TabrixData`, or an existing
+/// `TallyCheckData`), which MSIX does
 /// not redirect: they survive updates and uninstalling. The direct installer is unchanged.
 #[cfg(windows)]
 const STORE_EDITION: bool = option_env!("ACCOUNTING_STORE_EDITION").is_some();
@@ -252,18 +254,21 @@ fn data_base() -> Option<PathBuf> {
     env_dir("XDG_DATA_HOME").or_else(|| Some(env_dir("HOME")?.join(".local").join("share")))
 }
 
-/// `TallyCheckData`, unless only the older `CenangoAccounting` exists there (D46); a test build's
-/// own folder name always wins.
+/// `TabrixData`, unless it does not exist yet and an older folder does: `TallyCheckData` (D90),
+/// else `CenangoAccounting` (D46), used where it is. A test build's own folder name always wins.
 fn choose_data_dir(base: &Path, test_name: Option<&str>) -> PathBuf {
     if let Some(name) = test_name {
         return base.join(name);
     }
-    let (current, legacy) = (base.join(APP_DIR_NAME), base.join(LEGACY_APP_DIR_NAME));
-    if !current.exists() && legacy.is_dir() {
-        legacy
-    } else {
-        current
+    let current = base.join(APP_DIR_NAME);
+    if current.exists() {
+        return current;
     }
+    [LEGACY_APP_DIR_NAME, OLDEST_APP_DIR_NAME]
+        .iter()
+        .map(|name| base.join(name))
+        .find(|dir| dir.is_dir())
+        .unwrap_or(current)
 }
 
 /// UNC shares (`\\server\share`) and mapped network drives.
@@ -348,24 +353,28 @@ mod tests {
         assert_eq!(windows_base(false, local.clone(), profile.clone()), local);
         assert_eq!(windows_base(true, local, profile.clone()), profile);
         let base = windows_base(true, None, profile).expect("profile");
-        assert_eq!(choose_data_dir(&base, None), PathBuf::from(r"C:\U\TallyCheckData"));
+        assert_eq!(choose_data_dir(&base, None), PathBuf::from(r"C:\U\TabrixData"));
     }
 
-    /// D46: a new PC gets `TallyCheckData`; a PC from before the rename keeps using its
-    /// `CenangoAccounting` folder in place, even next to the installer's own `TallyCheck` program
-    /// folder; once `TallyCheckData` exists it wins; a test build's folder is used alone.
+    /// D90 / D46: a new PC gets `TabrixData`; a PC from before a rename keeps using its
+    /// `CenangoAccounting` or `TallyCheckData` folder in place (`TallyCheckData` first), even next
+    /// to the installer's own program folders; once `TabrixData` exists it wins; a test build's
+    /// folder is used alone.
     #[test]
     fn data_folder_keeps_older_installations_in_place() -> Result<(), Box<dyn std::error::Error>> {
         let base = tempfile::tempdir()?;
         let b = base.path();
-        assert_eq!(choose_data_dir(b, None), b.join("TallyCheckData"));
-        std::fs::create_dir(b.join("TallyCheck"))?; // the installed program, never the data
-        assert_eq!(choose_data_dir(b, None), b.join("TallyCheckData"));
+        assert_eq!(choose_data_dir(b, None), b.join("TabrixData"));
+        std::fs::create_dir(b.join("Tabrix"))?; // the installed program, never the data
+        std::fs::create_dir(b.join("TallyCheck"))?; // the program before D90
+        assert_eq!(choose_data_dir(b, None), b.join("TabrixData"));
         std::fs::create_dir(b.join("CenangoAccounting"))?;
         assert_eq!(choose_data_dir(b, None), b.join("CenangoAccounting"));
-        assert_eq!(choose_data_dir(b, Some("TallyCheckStoreTest")), b.join("TallyCheckStoreTest"));
         std::fs::create_dir(b.join("TallyCheckData"))?;
         assert_eq!(choose_data_dir(b, None), b.join("TallyCheckData"));
+        assert_eq!(choose_data_dir(b, Some("TallyCheckStoreTest")), b.join("TallyCheckStoreTest"));
+        std::fs::create_dir(b.join("TabrixData"))?;
+        assert_eq!(choose_data_dir(b, None), b.join("TabrixData"));
         Ok(())
     }
 

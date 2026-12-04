@@ -379,6 +379,10 @@ pub fn summarize(method: &str, path: &str) -> String {
         }
         .into();
     }
+    // D88: saved reports.
+    if resource == "saved-reports" {
+        return if method == "DELETE" { "Deleted a saved report" } else { "Saved a report" }.into();
+    }
     if resource == "books" && last == "lock" {
         return "Changed the books lock date".into();
     }
@@ -390,10 +394,10 @@ pub fn summarize(method: &str, path: &str) -> String {
             (Some("states"), _) => return "Saved a US state registration".into(),
             (Some("reciprocity"), "DELETE") => return "Removed a state reciprocity agreement".into(),
             (Some("reciprocity"), _) => return "Added a state reciprocity agreement".into(),
-            // D83: payroll paid before TallyCheck.
-            (Some("prior"), "DELETE") => return "Removed payroll from before TallyCheck".into(),
-            (Some("prior"), "PUT") => return "Changed payroll from before TallyCheck".into(),
-            (Some("prior"), _) => return "Entered payroll from before TallyCheck".into(),
+            // D83: payroll paid before Tabrix.
+            (Some("prior"), "DELETE") => return "Removed payroll from before Tabrix".into(),
+            (Some("prior"), "PUT") => return "Changed payroll from before Tabrix".into(),
+            (Some("prior"), _) => return "Entered payroll from before Tabrix".into(),
             // US pay runs: what was done, instead of the generic "Created a payroll".
             (Some("runs"), _) => {
                 return match (last, method) {
@@ -413,6 +417,21 @@ pub fn summarize(method: &str, path: &str) -> String {
                 .into();
             }
             (Some("settings"), _) => return "Changed the US payroll settings".into(),
+            // D85: the yearly notice and the company's confirmations of figures.
+            (Some("acknowledgement"), _) => {
+                return format!("Accepted the US payroll notice for {}", at(3).unwrap_or("a year"));
+            }
+            (Some("confirmations"), _) => {
+                let what = match at(3) {
+                    Some("suta") => "unemployment rate and wage base",
+                    _ => "local tax rates",
+                };
+                return format!(
+                    "Confirmed the {} {what} for {} against the company's notice",
+                    at(5).unwrap_or(""),
+                    at(4).unwrap_or("").to_uppercase()
+                );
+            }
             _ => {}
         }
     }

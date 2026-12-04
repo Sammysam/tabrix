@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../../api/client';
 import PageHeader from '../../components/PageHeader';
+import { toast } from '../../lib/toast';
+import SaveReportButton from '../../components/SaveReportButton';
 import { ReportTable } from '../../components/ReportTable';
 import { sectionRows, type AccountLine } from '../../lib/reportRows';
 import { lastYearEnd, shiftYears } from '../../lib/periods';
@@ -23,7 +26,10 @@ type CompareWith = '' | 'lastYear' | 'yearEnd';
 export default function BalanceSheet() {
   const [data, setData] = useState<BalanceSheetData | null>(null);
   const [before, setBefore] = useState<BalanceSheetData | null>(null);
-  const [asOf, setAsOf] = useState(todayIso());
+  // D88: a saved report opens with ?asOf=YYYY-MM-DD.
+  const [params] = useSearchParams();
+  const linkAsOf = /^\d{4}-\d{2}-\d{2}$/.test(params.get('asOf') ?? '') ? params.get('asOf') : null;
+  const [asOf, setAsOf] = useState(linkAsOf ?? todayIso());
   const [compareWith, setCompareWith] = useState<CompareWith>('');
   // A balance sheet is cumulative: an account link shows everything up to the date it was run for.
   const [ranAsOf, setRanAsOf] = useState(asOf);
@@ -62,7 +68,7 @@ export default function BalanceSheet() {
       ...rows,
       { key: 'retained', label: 'Retained earnings (profit to date)', amount: Number(data.retainedEarnings), compare: was(before?.retainedEarnings) },
       total,
-      { key: 'grand-le', label: 'Total liabilities and equity', amount: Number(data.totalLiabilitiesAndEquity), compare: was(before?.totalLiabilitiesAndEquity), total: true },
+      { key: 'grand-le', label: 'Total liabilities and equity', amount: Number(data.totalLiabilitiesAndEquity), compare: was(before?.totalLiabilitiesAndEquity), total: true, grand: true },
     ];
   };
 
@@ -84,7 +90,8 @@ export default function BalanceSheet() {
               <option value="lastYear">Compare: same date last year</option>
               <option value="yearEnd">Compare: last year end</option>
             </select>
-            <button onClick={load} className="btn btn-primary">Run</button>
+            <button onClick={() => load().then(() => toast(`Balance Sheet updated: as of ${fmtDate(asOf)}`))} className="btn btn-primary">Run</button>
+            <SaveReportButton path={`/reports/balance-sheet?asOf=${ranAsOf}`} />
           </div>
         }
       />

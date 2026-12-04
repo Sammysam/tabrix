@@ -13,6 +13,11 @@ api.interceptors.response.use(
   (err) => {
     if (err.response?.status === 401 && !err.config?.url?.includes('/auth/')) {
       localStorage.removeItem('accessToken');
+      try {
+        sessionStorage.removeItem('assistantChat'); // the AI chat of the person signed out (D86)
+      } catch {
+        /* nothing kept */
+      }
       window.location.href = '/login';
     }
     return Promise.reject(err);

@@ -180,7 +180,7 @@ export default function Dashboard() {
 
       {!loading && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-          <Panel title="Revenue and expenses" note={empty ? `By month from ${yearStart} · nothing recorded yet` : `By month from ${yearStart} · highest ${compact(peak)} ${region().currency}`} className="xl:col-span-2">
+          <Panel title="Revenue and expenses" note={empty ? `By month from ${fmtDate(yearStart)} · nothing recorded yet` : `By month from ${fmtDate(yearStart)} · highest ${compact(peak)} ${region().currency}`} className="xl:col-span-2">
             <div className="flex items-center gap-4 text-xs text-gray-600 mb-2">
               <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 bg-orange-500" />Revenue</span>
               <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 bg-slate-400" />Expenses</span>

@@ -69,7 +69,7 @@ export default function RecurringScheduleForm({ initial, title, note, submitLabe
         </p>
       </div>
       <p className="text-xs text-gray-500 mb-3">
-        Each invoice is made as a <strong>draft</strong> on its date while TallyCheck is open, for someone to check and post.
+        Each invoice is made as a <strong>draft</strong> on its date while Tabrix is open, for someone to check and post.
         Dates missed while the app was closed are made when it next opens, each with its own date.
       </p>
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}

@@ -161,7 +161,7 @@ export default function QuickStartForm({ existing, busy, onBack, onCheck }: {
       <h3 className="text-sm font-semibold text-gray-800 mb-1">Your figures on the cut-over day</h3>
       <p className="text-xs text-gray-600 mb-3">
         No files needed. Fill in what you know; leave out what doesn’t apply. You can add more customers, suppliers and
-        accounts later in TallyCheck as usual.
+        accounts later in Tabrix as usual.
       </p>
       <div className="space-y-4">
         {LISTS.map((l) => (
@@ -190,7 +190,7 @@ export default function QuickStartForm({ existing, busy, onBack, onCheck }: {
                 ))}
               </tbody>
             </table>
-            <button type="button" className="mt-1 text-xs text-blue-700 hover:underline inline-flex items-center gap-1" onClick={() => add(l.key)}>
+            <button type="button" className="mt-1 text-xs report-link inline-flex items-center gap-1" onClick={() => add(l.key)}>
               <Plus size={12} /> Add a line
             </button>
           </fieldset>
@@ -201,7 +201,7 @@ export default function QuickStartForm({ existing, busy, onBack, onCheck }: {
         <div className="flex justify-between"><span>The business owns</span><span>{money(owns / 100)}</span></div>
         <div className="flex justify-between"><span>The business owes</span><span>{money(owes / 100)}</span></div>
         <div className="flex justify-between font-semibold border-t border-gray-200 mt-1 pt-1"><span>So it is worth</span><span>{money(worth / 100)}</span></div>
-        <p className="text-xs text-gray-500 mt-1">This is the owner’s share of the business. TallyCheck keeps it in an account called Opening Balance Equity (3900); your accountant can later move it to the owner’s capital or retained earnings.</p>
+        <p className="text-xs text-gray-500 mt-1">This is the owner’s share of the business. Tabrix keeps it in an account called Opening Balance Equity (3900); your accountant can later move it to the owner’s capital or retained earnings.</p>
       </div>
 
       {problems.length > 0 && (

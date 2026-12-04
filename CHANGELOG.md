@@ -1,11 +1,48 @@
 # Changelog
 
-All notable changes to TallyCheck. The format follows
+All notable changes to Tabrix (formerly TallyCheck). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/). Numbers such as D49 refer to the decisions in
 [docs/design.md](docs/design.md).
 
 ## [Unreleased]
+
+### Changed
+- The product is now called **Tabrix** (D89): every screen, message, report footer and document
+  says Tabrix; the logo, the data folder, updates and existing installations are unchanged.
+- Tabrix everywhere (D90): the program installs as Tabrix (the old TallyCheck program is removed
+  by the installer, never the books), new installs keep their books in `TabrixData` while existing
+  `TallyCheckData` folders are used where they are, the new ribbon "T" icon, `Tabrix-backup-…` backup
+  files, the `tabrix-mcp` Claude connector (the old names still work), and updates and links from
+  github.com/Sammysam/tabrix.
+- Cleaner screens: the new Tabrix ribbon "T" on the sign-in screen and in the navigation pane,
+  one orange colour for every link, larger page titles, only the open screen's section unfolded
+  in the navigation pane, the invoice list's status shown as a tag (still changeable) and "—" for
+  a missing PO number, Net Income and Total liabilities and equity as the statement's bottom line,
+  finished Getting started steps folded away, and no Fax box for a US company.
+
+### Added
+- Saved reports and Excel / PDF export as a classic statement (D88): Save under an AI answer or on a
+  report screen, Reports → Saved Reports opens it on its dates with live figures; Export makes a real
+  .xlsx, Save as PDF a matching PDF.
+- US payroll safeguards (D85): pay runs dated in a year without built-in federal tables are refused
+  ("Update TallyCheck before running 2027 payroll"), and built-in state, leave and local figures
+  are never reused for a later year. A banner on the US payroll screens warns from 1 December when
+  next year's tables are not in the app yet.
+- Before the first US pay run of each year, an administrator accepts a short notice: TallyCheck
+  works out the figures, the employer stays responsible for withholding, deposits and filings.
+- Built-in figures TallyCheck could not check (some state unemployment defaults and local taxes)
+  must be confirmed against the company's own notice before a pay run using them can be posted;
+  from 2027 the company confirms its unemployment rates and local tax rates each year.
+- The US tax form screens end with "Figures for your filing — check before you file."
+- AI assistant (D86): Ask AI (Ctrl+K) answers questions about your books and about using TallyCheck.
+  Its model is downloaded once from TallyCheck's Hugging Face repository (Settings → AI); after that it runs on your
+  PC, offline, and your questions never leave it. It only reads, with your own permissions.
+  A short follow-up such as "what about suppliers?" after "Who owes me money?" asks the same about
+  the other side (customers ↔ suppliers, invoices ↔ bills).
+- Employees: Country and ID type (D87). The employee form asks for the employee's country, then the
+  kind of identification that country uses (NIC, SSN, passport, driver's licence, …), then the number.
+  Numbers already entered as "National ID (NIC)" are kept as Sri Lankan NICs.
 
 ## [1.1.4] - 2026-11-27
 
@@ -32,7 +69,7 @@ All notable changes to TallyCheck. The format follows
 
 ## [1.1.3] - 2026-11-27
 
-### Fixed (from a US CPA's review)
+### Fixed (from an accounting review by an AI test agent acting as a US CPA)
 - US sales tax paid to vendors is part of the cost: it is no longer posted to a tax receivable or
   subtracted on the tax return. Each tax code says whether purchase tax can be claimed back (D79).
 - The built-in Viewer role is read-only: posting, reversing and reconciling need the new
@@ -192,10 +229,10 @@ taxes for any country, foreign currencies, Sri Lankan and US payroll, products a
 bank reconciliation, imports, Shopify / WooCommerce / PayPal / Stripe connectors, the Claude
 (MCP) connector, encrypted backups, LAN mode, in-app updates and the Microsoft Store package.
 
-[Unreleased]: https://github.com/Sammysam/tallycheck/compare/v1.1.4...HEAD
-[1.1.4]: https://github.com/Sammysam/tallycheck/compare/v1.1.3...v1.1.4
-[1.1.3]: https://github.com/Sammysam/tallycheck/compare/v1.1.2...v1.1.3
-[1.1.2]: https://github.com/Sammysam/tallycheck/compare/v1.1.1...v1.1.2
-[1.1.1]: https://github.com/Sammysam/tallycheck/compare/v1.1.0...v1.1.1
-[1.1.0]: https://github.com/Sammysam/tallycheck/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/Sammysam/tallycheck/releases/tag/v1.0.0
+[Unreleased]: https://github.com/Sammysam/tabrix/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/Sammysam/tabrix/compare/v1.1.3...v1.1.4
+[1.1.3]: https://github.com/Sammysam/tabrix/compare/v1.1.2...v1.1.3
+[1.1.2]: https://github.com/Sammysam/tabrix/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/Sammysam/tabrix/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/Sammysam/tabrix/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/Sammysam/tabrix/releases/tag/v1.0.0

@@ -144,7 +144,7 @@ pub async fn reset_with_key(
 }
 
 /// Sets `username`'s password after the person at the main PC proved they are the Windows user
-/// that runs TallyCheck (the caller checks that). Issues a new recovery key, since the old one
+/// that runs Tabrix (the caller checks that). Issues a new recovery key, since the old one
 /// was evidently lost. `None` when there is no such user.
 pub async fn reset_for_windows_owner(
     db: &Db,

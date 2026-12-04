@@ -1,5 +1,5 @@
 //! D62: the system's own folder window (Windows Explorer's "Select Folder", the macOS open panel)
-//! for choosing where backups go. Opened over the TallyCheck window from Rust; the page reaches it
+//! for choosing where backups go. Opened over the Tabrix window from Rust; the page reaches it
 //! only through the server (`POST /api/system/backup/choose-folder`), never through Tauri IPC.
 
 use api_server::folder_pick::{FolderPicker, PickFuture};

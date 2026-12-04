@@ -65,10 +65,13 @@ function titleOf(table: HTMLTableElement): string {
   return heading?.textContent?.trim() ?? '';
 }
 
-export function tablesToCsv(root: ParentNode): string | null {
+/** One table as the export sees it: its heading, column headings and rows of plain values
+ * (amounts as "2500.63", dates as YYYY-MM-DD); `bold` marks heading-like rows (totals). */
+export interface TableBlock { title: string; headers: string[]; rows: { cells: string[]; bold: boolean; indent: boolean }[] }
+
+export function tableBlocks(root: ParentNode): TableBlock[] {
   const tables = [...root.querySelectorAll('table')].filter((t) => t.offsetParent !== null || t.getClientRects().length > 0);
-  if (tables.length === 0) return null;
-  const blocks: string[] = [];
+  const blocks: TableBlock[] = [];
   for (const table of tables) {
     const headRow = table.tHead?.rows[table.tHead.rows.length - 1];
     const headers = headRow ? [...headRow.cells].map((c) => c.innerText.trim()) : [];
@@ -77,10 +80,7 @@ export function tablesToCsv(root: ParentNode): string | null {
       const cell = headRow?.cells[i];
       if (h === '' || /^actions?$/i.test(h) || cell?.querySelector('input[type=checkbox]')) skip.add(i);
     });
-    const lines: string[] = [];
-    const title = titleOf(table);
-    if (title && tables.length > 1) lines.push(csvField(title));
-    if (headers.length) lines.push(headers.filter((_, i) => !skip.has(i)).map(csvField).join(','));
+    const rows: TableBlock['rows'] = [];
     for (const body of [...table.tBodies, ...(table.tFoot ? [table.tFoot] : [])]) {
       for (const row of [...body.rows]) {
         const cells = [...row.cells];
@@ -92,31 +92,53 @@ export function tablesToCsv(root: ParentNode): string | null {
           const value = cellValue(cell);
           for (let span = 0; span < cell.colSpan; span++, col++) {
             if (skip.has(col)) continue;
-            out.push(span === 0 ? csvField(value) : '');
+            out.push(span === 0 ? value : '');
           }
         }
-        lines.push(out.join(','));
+        const weight = cells[0] ? Number.parseInt(getComputedStyle(cells[0]).fontWeight, 10) : 400;
+        // A first cell starting with spaces is a sub-line (the AI cards indent an account under its group).
+        const indent = /^\s/.test(cells[0]?.textContent ?? '');
+        rows.push({ cells: out, bold: body === table.tFoot || cells[0]?.tagName === 'TH' || weight >= 600, indent });
       }
     }
-    blocks.push(lines.join('\r\n'));
+    blocks.push({ title: titleOf(table), headers: headers.filter((_, i) => !skip.has(i)), rows });
   }
-  return blocks.join('\r\n\r\n');
+  return blocks;
 }
 
-/** Saves the screen's tables as "<title> <date>.csv". Returns false when there was nothing to export. */
-export function exportScreen(root: ParentNode, title: string): boolean {
-  const csv = tablesToCsv(root);
-  if (!csv) return false;
-  const blob = new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' });
+export function tablesToCsv(root: ParentNode): string | null {
+  const blocks = tableBlocks(root);
+  if (blocks.length === 0) return null;
+  return blocks.map((b) => {
+    const lines: string[] = [];
+    if (b.title && blocks.length > 1) lines.push(csvField(b.title));
+    if (b.headers.length) lines.push(b.headers.map(csvField).join(','));
+    for (const r of b.rows) lines.push(r.cells.map(csvField).join(','));
+    return lines.join('\r\n');
+  }).join('\r\n\r\n');
+}
+
+/** Hands the browser a file to save (the desktop window puts it in Downloads). */
+export function saveFile(parts: BlobPart[], type: string, title: string, extension: string): string {
+  const blob = new Blob(parts, { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   const day = new Date();
   const stamp = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  const name = `${(title || 'Export').replace(/[\\/:*?"<>|]+/g, ' ').trim()} ${stamp}.${extension}`;
   a.href = url;
-  a.download = `${(title || 'Export').replace(/[\\/:*?"<>|]+/g, ' ').trim()} ${stamp}.csv`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  return true;
+  return name;
+}
+
+/** Saves the screen's tables as "<title> <date>.csv". Returns the file name, or null when there
+ * was nothing to export. */
+export function exportScreen(root: ParentNode, title: string): string | null {
+  const csv = tablesToCsv(root);
+  if (!csv) return null;
+  return saveFile(['﻿', csv], 'text/csv;charset=utf-8', title, 'csv');
 }

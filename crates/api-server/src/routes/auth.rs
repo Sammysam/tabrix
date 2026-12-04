@@ -390,7 +390,7 @@ pub async fn recover_with_key(
 
 /// `POST /api/auth/recovery/windows` (public, 200, D49) `{username, password}`: only on the main
 /// PC and only in the desktop app. Windows asks the person to confirm they are the Windows user
-/// running TallyCheck (Windows Hello or the Windows password); then the password is set and a
+/// running Tabrix (Windows Hello or the Windows password); then the password is set and a
 /// new recovery key issued.
 pub async fn recover_with_windows(
     State(state): State<AppState>,
@@ -399,19 +399,20 @@ pub async fn recover_with_windows(
 ) -> AppResult<Json<Value>> {
     if !local {
         return Err(AppError::Forbidden(
-            "Resetting with Windows sign-in works only on the main PC where TallyCheck is installed".into(),
+            "Resetting with Windows sign-in works only on the main PC where Tabrix is installed".into(),
         ));
     }
-    let verifier = state.windows_verifier.clone().ok_or_else(|| {
-        AppError::bad_request("Resetting with Windows sign-in works only in the TallyCheck desktop app")
-    })?;
+    let verifier = state
+        .windows_verifier
+        .clone()
+        .ok_or_else(|| AppError::bad_request("Resetting with Windows sign-in works only in the Tabrix desktop app"))?;
     let obj = body.object();
     let username = text(&obj, "username");
     if username.is_empty() {
         return Err(AppError::bad_request("Enter the email (or username) whose password you want to reset"));
     }
     if username.chars().count() > MAX_USERNAME_CHARS {
-        return Err(AppError::bad_request("There is no TallyCheck user with that username."));
+        return Err(AppError::bad_request("There is no Tabrix user with that username."));
     }
     let password = crate::validate::reset_password(obj)?;
     let throttle_key = throttle_key("recovery-windows", true, &username);
@@ -421,13 +422,13 @@ pub async fn recover_with_windows(
     };
     // Windows confirms first; only then does the answer say whether the username exists, so the
     // usernames can't be listed by trying names (only the PC's owner gets that far).
-    let message = format!("Confirm it's you to reset the TallyCheck password of {username}.");
+    let message = format!("Confirm it's you to reset the Tabrix password of {username}.");
     match verifier.verify(message).await {
         Verification::Verified => {
             let Some((user, next)) = recovery::reset_for_windows_owner(&state.db, &username, &password).await? else {
                 audit_auth(&state, None, &username, "Failed password recovery (Windows)", RECOVERY_WINDOWS_PATH, 400)
                     .await;
-                return Err(AppError::bad_request("There is no TallyCheck user with that username."));
+                return Err(AppError::bad_request("There is no Tabrix user with that username."));
             };
             state.recovery_throttle.reset(&throttle_key);
             unlock_sign_in(&state, &username);
@@ -492,7 +493,7 @@ pub async fn username_with_key(
 
 /// `POST /api/auth/recovery/username/windows` (public, 200, D56) → `{users: [{username, role}]}`:
 /// only on the main PC in the desktop app, after Windows confirms the person is the Windows user
-/// that runs TallyCheck. That Windows account can already open the data folder, so listing the
+/// that runs Tabrix. That Windows account can already open the data folder, so listing the
 /// active users' names and roles (nothing else) discloses nothing new to it.
 pub async fn usernames_with_windows(
     State(state): State<AppState>,
@@ -500,18 +501,18 @@ pub async fn usernames_with_windows(
 ) -> AppResult<Json<Value>> {
     if !local {
         return Err(AppError::Forbidden(
-            "Finding usernames with Windows sign-in works only on the main PC where TallyCheck is installed".into(),
+            "Finding usernames with Windows sign-in works only on the main PC where Tabrix is installed".into(),
         ));
     }
     let verifier = state.windows_verifier.clone().ok_or_else(|| {
-        AppError::bad_request("Finding usernames with Windows sign-in works only in the TallyCheck desktop app")
+        AppError::bad_request("Finding usernames with Windows sign-in works only in the Tabrix desktop app")
     })?;
     let throttle_key = throttle_key("username-windows", true, "");
     state.recovery_throttle.begin(&throttle_key).map_err(throttled)?;
     let Some(_prompt) = PromptGuard::take() else {
         return Err(AppError::bad_request("A Windows confirmation is already open. Finish or cancel it first."));
     };
-    match verifier.verify("Confirm it's you to see the TallyCheck usernames on this PC.".to_string()).await {
+    match verifier.verify("Confirm it's you to see the Tabrix usernames on this PC.".to_string()).await {
         Verification::Verified => {
             state.recovery_throttle.reset(&throttle_key);
             let rows = recovery::active_usernames(&state.db).await?;

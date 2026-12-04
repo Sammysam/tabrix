@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod api_keys;
+pub mod assistant;
 pub mod audit_logs;
 pub mod auth;
 pub mod books;
@@ -16,6 +17,7 @@ pub mod payroll;
 pub mod reconciliation;
 pub mod reports;
 pub mod roles;
+pub mod saved_reports;
 pub mod settings;
 pub mod system;
 pub mod taxes;
@@ -121,6 +123,8 @@ pub fn api_router() -> Router<AppState> {
         .route("/tax-codes/{id}", patch(taxes::update).delete(taxes::remove))
         .route("/reports/ar-aging", get(reports::ar_aging))
         .route("/reports/ap-aging", get(reports::ap_aging))
+        .route("/saved-reports", get(saved_reports::list).post(saved_reports::create))
+        .route("/saved-reports/{id}", axum::routing::delete(saved_reports::remove))
         .route("/employees", get(hr::list).post(hr::create))
         .route("/employees/{id}", get(hr::get).patch(hr::update).delete(hr::remove))
         .route(
@@ -166,6 +170,9 @@ pub fn api_router() -> Router<AppState> {
         .route("/payroll/us/states", get(us::states))
         .route("/payroll/us/leave-programs", get(us::leave_programs))
         .route("/payroll/us/unemployment-defaults", get(us::unemployment_defaults))
+        .route("/payroll/us/safeguards", get(us::safeguards))
+        .route("/payroll/us/acknowledgement/{year}", post(us::acknowledge))
+        .route("/payroll/us/confirmations/{kind}/{code}/{year}", post(us::confirm))
         .route("/payroll/us/localities", get(us::localities))
         .route("/payroll/us/localities/{code}", put(us::locality_put).delete(us::locality_delete))
         .route("/payroll/us/states/{state}", put(us::state_put).delete(us::state_delete))
@@ -225,5 +232,15 @@ pub fn api_router() -> Router<AppState> {
         .route("/system/backup/choose-folder", post(system::choose_folder))
         .route("/system/restore/verify", post(system::verify))
         .route("/system/restore/stage", post(system::stage).delete(system::cancel))
+        // D86: the local AI assistant (model downloaded once, then offline).
+        .route("/assistant", get(assistant::status))
+        .route("/assistant/chat", post(assistant::chat))
+        .route("/assistant/warm", post(assistant::warm))
+        .route("/assistant/preference", put(assistant::preference))
+        .route("/assistant/model/choose", put(assistant::choose_model))
+        .route("/assistant/feedback", get(assistant::feedback_list).post(assistant::feedback))
+        .route("/assistant/model", axum::routing::delete(assistant::remove))
+        .route("/assistant/model/download", post(assistant::download))
+        .route("/assistant/model/cancel", post(assistant::cancel))
         .fallback(unknown_route)
 }

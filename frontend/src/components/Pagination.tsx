@@ -43,10 +43,10 @@ export default function Pagination({ page, totalPages, total, limit, onPage }: P
                 height: '1.875rem',
                 padding: '0 0.625rem',
                 fontSize: '0.75rem',
-                backgroundColor: p === page ? '#2563eb' : '#fff',
+                backgroundColor: p === page ? '#ea580c' : '#fff',
                 color: p === page ? '#fff' : '#374151',
                 border: '1px solid',
-                borderColor: p === page ? '#2563eb' : '#d1d5db',
+                borderColor: p === page ? '#ea580c' : '#d1d5db',
               }}
             >
               {p}

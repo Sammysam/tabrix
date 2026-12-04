@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# D58 (in progress): builds the Mac App Store version of TallyCheck, sandboxed, as a signed
+# D58 (in progress): builds the Mac App Store version of Tabrix, sandboxed, as a signed
 # installer package to upload with Transporter:
-#   target/macos-appstore/TallyCheck_<version>.pkg
+#   target/macos-appstore/Tabrix_<version>.pkg
 #
 # This is NOT the website download: that is the Developer ID .dmg from tools/build_macos.sh,
 # which stays unsandboxed. See docs/macos-app-store.md before using this.
@@ -85,7 +85,7 @@ echo "==> Third-party notices"
 python3 tools/third_party_notices.py
 
 # The Claude connector (tallycheck-mcp) is left out of this build for now: Claude Desktop, not
-# TallyCheck, starts it, which a sandboxed helper may not allow (docs/macos-app-store.md, open item).
+# Tabrix, starts it, which a sandboxed helper may not allow (docs/macos-app-store.md, open item).
 
 echo "==> App (sandboxed, store feature: no in-app updater)"
 npm ci --ignore-scripts --no-audit --no-fund
@@ -99,7 +99,7 @@ fi
 npx tauri build --target universal-apple-darwin --bundles app --features store \
   --config src-tauri/tauri.macos-appstore.json ${EXTRA[@]+"${EXTRA[@]}"}
 
-APP=target/universal-apple-darwin/release/bundle/macos/TallyCheck.app
+APP=target/universal-apple-darwin/release/bundle/macos/Tabrix.app
 # App Store Connect refuses a package whose Info.plist has no category (error 90242).
 /usr/libexec/PlistBuddy -c "Print :LSApplicationCategoryType" "$APP/Contents/Info.plist" > /dev/null 2>&1 \
   || { echo "Info.plist has no LSApplicationCategoryType: set bundle.category." >&2; exit 1; }
@@ -116,7 +116,7 @@ codesign --display --entitlements - "$APP" | grep -q "com.apple.security.app-san
 
 echo "==> Installer package"
 VERSION=$(python3 -c "import json; print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
-PKG="$OUT/TallyCheck_$VERSION.pkg"
+PKG="$OUT/Tabrix_$VERSION.pkg"
 # Every file in the app readable (and folders openable) by every user, whatever the umask was
 # (error 90255). Permissions are not part of the code signature, so this does not break it.
 chmod -R u+rwX,go+rX-w "$APP"

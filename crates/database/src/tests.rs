@@ -22,6 +22,8 @@ const PG_INDEXES: &str = include_str!("../tests/fixtures/reference_pg_indexes.tx
 const APPROVED_EXTRA_COLUMNS: &[(&str, &str, bool)] = &[
     ("bills", "amountPaid", true),         // D13
     ("users", "email", false),             // D84
+    ("employees", "country", false),       // D87
+    ("employees", "idType", false),        // D87
     ("payments", "status", true),          // D18
     ("invoices", "amountCredited", true),  // D21
     ("bills", "amountCredited", true),     // D21
@@ -91,9 +93,11 @@ const APPROVED_EXTRA_TABLES: &[&str] = &[
     "conversions",
     "conversion_items",
     "us_localities",
-    // D83: payroll paid before TallyCheck.
+    // D83: payroll paid before Tabrix.
     "us_payroll_prior",
-]; // D21, D22, D26, D27, D37, D38, D41, D42, D43, D49, D52, D59, D69
+    // D88: saved reports (a report screen and its dates).
+    "saved_reports",
+]; // D21, D22, D26, D27, D37, D38, D41, D42, D43, D49, D52, D59, D69, D88
 
 async fn sqlite_columns(db: &Db, table: &str) -> AppResult<Vec<(String, bool)>> {
     let rows: Vec<(String, i64, i64)> =

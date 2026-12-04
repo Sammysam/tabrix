@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api, { errMsg } from '../../api/client';
 import PageHeader from '../../components/PageHeader';
+import { toast } from '../../lib/toast';
+import SaveReportButton from '../../components/SaveReportButton';
 import { AccountLink, ReportTable, type ReportRow } from '../../components/ReportTable';
 import type { AccountRef } from '../../lib/reportRows';
 import { isMoney } from '../../lib/accountChoices';
@@ -30,30 +33,45 @@ export default function CashFlow() {
   const [allAssets, setAllAssets] = useState(false);
   const today = todayIso();
   const yearStart = fiscalYearStart();
-  const [dateFrom, setDateFrom] = useState(yearStart);
-  const [dateTo, setDateTo] = useState(today);
-  const [ran, setRan] = useState({ dateFrom: yearStart, dateTo: today });
+  // The AI assistant's "Open Cash Flow" button passes the answer's dates (?from=…&to=…).
+  const [params] = useSearchParams();
+  const isDate = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const [dateFrom, setDateFrom] = useState(isDate(params.get('from')) ?? yearStart);
+  const [dateTo, setDateTo] = useState(isDate(params.get('to')) ?? today);
+  const [ran, setRan] = useState({ dateFrom, dateTo });
   const [assets, setAssets] = useState<Account[]>([]);
   const [cash, setCash] = useState<Set<string>>(new Set());
   const [data, setData] = useState<CashFlowData | null>(null);
   const [error, setError] = useState('');
 
-  const run = (ids: Set<string>) =>
-    api.get('/reports/cash-flow', { params: { dateFrom, dateTo, cashAccounts: [...ids].join(',') || undefined } })
+  const run = (ids: Set<string>, range = { dateFrom, dateTo }) =>
+    api.get('/reports/cash-flow', { params: { ...range, cashAccounts: [...ids].join(',') || undefined } })
       .then((r) => {
         setData(r.data);
-        setRan({ dateFrom, dateTo });
+        setRan(range);
         // The server chose the default cash accounts when none were picked: show them ticked.
         setCash(new Set((r.data.cashAccounts as AccountRef[]).map((a) => a.id)));
       })
-      .then(() => setError(''))
-      .catch((e) => setError(errMsg(e, 'Could not run the cash flow statement')));
+      .then(() => { setError(''); return true; })
+      .catch((e) => { setError(errMsg(e, 'Could not run the cash flow statement')); return false; });
 
   useEffect(() => {
     api.get('/accounts').then((r) => setAssets(r.data.filter((a: Account) => a.type === 'ASSET' && a.isActive)));
     run(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Another assistant button clicked while this report is open: show its dates too.
+  const linkFrom = isDate(params.get('from'));
+  const linkTo = isDate(params.get('to'));
+  useEffect(() => {
+    if (!linkFrom || !linkTo || (linkFrom === ran.dateFrom && linkTo === ran.dateTo)) return;
+    // The address changed (a link clicked while this report is open): follow it.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDateFrom(linkFrom);
+    setDateTo(linkTo);
+    run(cash, { dateFrom: linkFrom, dateTo: linkTo });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkFrom, linkTo]);
 
   const toggle = (id: string) => setCash((s) => {
     const n = new Set(s);
@@ -76,7 +94,8 @@ export default function CashFlow() {
             <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="!w-40" aria-label="From" />
             <span className="text-gray-500 text-sm">to</span>
             <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="!w-40" aria-label="To" />
-            <button onClick={() => run(cash)} className="btn btn-primary">Run</button>
+            <button onClick={() => run(cash).then((ok) => ok && toast(`Cash Flow updated: ${fmtDate(dateFrom)} – ${fmtDate(dateTo)}`))} className="btn btn-primary">Run</button>
+            <SaveReportButton path={`/reports/cash-flow?from=${ran.dateFrom}&to=${ran.dateTo}`} />
           </div>
         }
       />

@@ -1,16 +1,16 @@
-# TallyCheck on macOS (D53)
+# Tabrix on macOS (D53)
 
 One universal app runs on Apple silicon (M1 and later) and Intel Macs with macOS 11 or later. It
 is the same program as on Windows: the same screens, the same server and the same database.
 
 | | Windows | macOS |
 |---|---|---|
-| Download | `TallyCheck-setup.exe`, Microsoft Store | `TallyCheck_<version>_universal.dmg` |
-| Data folder | `%LOCALAPPDATA%\TallyCheckData` | `~/Library/Application Support/TallyCheckData` |
+| Download | `Tabrix-setup.exe`, Microsoft Store | `Tabrix_<version>_universal.dmg` |
+| Data folder | `%LOCALAPPDATA%\TabrixData` | `~/Library/Application Support/TabrixData` (or an existing `TallyCheckData`, D90) |
 | Secret keys (sign-in key, file-encryption key, connector keys) | DPAPI | AES-256-GCM under a key in the user's **login Keychain** ("TallyCheck data protection") |
 | Forgot password | recovery key, or Windows sign-in | recovery key only |
-| Backups by default | `Documents\TallyCheck Backups` | `~/Documents/TallyCheck Backups` |
-| Claude connector | `tallycheck-mcp.exe` next to the app | `TallyCheck.app/Contents/MacOS/tallycheck-mcp` |
+| Backups by default | `Documents\Tabrix Backups` | `~/Documents/Tabrix Backups` (an existing `TallyCheck Backups` is kept) |
+| Claude connector | `tabrix-mcp.exe` next to the app | `Tabrix.app/Contents/MacOS/tabrix-mcp` |
 | In-app updates | yes | **not yet**: download the new .dmg (the update feed has no Mac entry) |
 
 The data folder must be on the Mac's own disk: a folder on a network volume is refused, as on
@@ -35,7 +35,7 @@ Anyway (older macOS: right-click → Open).
 
 While the disk image is made, macOS may ask whether Terminal may control Finder (it arranges the
 .dmg window): click OK. If that step fails, the app itself is still in
-`target/universal-apple-darwin/release/bundle/macos/TallyCheck.app`.
+`target/universal-apple-darwin/release/bundle/macos/Tabrix.app`.
 
 Menus and tooltips show ⌘ and ⌥ on a Mac; every shortcut works with Ctrl or ⌘.
 
@@ -78,8 +78,8 @@ any warning.
 ## Checking a build on a Mac
 
 ```
-spctl -a -vvv -t install /Applications/TallyCheck.app   # "accepted, source=Notarized Developer ID"
-codesign --verify --deep --strict -vvv /Applications/TallyCheck.app
+spctl -a -vvv -t install /Applications/Tabrix.app   # "accepted, source=Notarized Developer ID"
+codesign --verify --deep --strict -vvv /Applications/Tabrix.app
 ```
 
 Then: first run → create the administrator and save the recovery key → company setup → an

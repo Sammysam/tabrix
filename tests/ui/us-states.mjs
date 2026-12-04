@@ -201,6 +201,9 @@ try {
   });
 
   await check('a pay run shows the PA tax and pays it to PA', async () => {
+    // D85: the administrator accepts the 2026 notice; figures marked unverified are confirmed.
+    await api('POST', '/payroll/us/acknowledgement/2026');
+    for (const st of ['MI', 'RI', 'SC', 'TX', 'UT', 'VA']) await api('POST', `/payroll/us/confirmations/suta/${st}/2026`);
     const r = await api('POST', '/payroll/us/runs', { periodStart: '2026-10-19', periodEnd: '2026-11-01', payDate: '2026-11-06' });
     if (r.status !== 201) throw new Error(JSON.stringify(r));
     runId = r.body.id;
@@ -283,10 +286,10 @@ try {
     await shot('06-state-forms');
   });
 
-  await check('payroll before TallyCheck: a row entered through the form (D83)', async () => {
+  await check('payroll before Tabrix: a row entered through the form (D83)', async () => {
     await go('/payroll/us');
-    await waitFor(`document.body.innerText.includes('Payroll before TallyCheck')`, 'prior section');
-    await clickText('+ Enter payroll paid before TallyCheck');
+    await waitFor(`document.body.innerText.includes('Payroll before Tabrix')`, 'prior section');
+    await clickText('+ Enter payroll paid before Tabrix');
     await waitFor(`!!document.querySelector('select[aria-label="Employee"]')?.options[1]`, 'employee list');
     await evaluate(`(() => { const s = document.querySelector('select[aria-label="Employee"]');
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, s.options[1].value);
@@ -297,7 +300,7 @@ try {
     await type('input[aria-label="Gross pay"]', '1000');
     await type('input[aria-label="Federal income tax withheld"]', '80');
     await clickText('Save');
-    await waitFor(`[...document.querySelectorAll('[aria-label="Payroll before TallyCheck"] tr')].some((tr) => tr.innerText.includes('$1,000.00') && tr.innerText.includes('$80.00'))`, 'prior row');
+    await waitFor(`[...document.querySelectorAll('[aria-label="Payroll before Tabrix"] tr')].some((tr) => tr.innerText.includes('$1,000.00') && tr.innerText.includes('$80.00'))`, 'prior row');
     await shot('07-prior-payroll');
   });
 } catch (e) {

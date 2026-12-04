@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { errMsg } from '../api/client';
 import PageHeader from '../components/PageHeader';
+import { UsYearBannerLoaded, FormsFootNotice } from '../components/UsPayrollSafeguards';
 import { US_STATES, usd } from '../lib/usPayroll';
 
 type Money = number;
@@ -95,6 +96,7 @@ export default function UsPayrollForms() {
   return (
     <div>
       <div className="mb-3"><button onClick={() => navigate('/payroll/us')} className="btn-link text-xs">← US payroll</button></div>
+      <UsYearBannerLoaded />
       <PageHeader
         title="US payroll tax forms"
         action={
@@ -292,6 +294,7 @@ export default function UsPayrollForms() {
           <p className="text-xs text-gray-500 mt-2">Box 15 is the employee's work state (add your state ID number on the form). Section 125 amounts are not wages on the W-2. Box 14 lists state disability and paid leave the employee paid; boxes 18–20 (local wages, local tax, locality) are shown under each employee.</p>
         </div>
       )}
+      <FormsFootNotice />
     </div>
   );
 }

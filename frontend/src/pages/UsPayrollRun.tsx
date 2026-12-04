@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import api, { errMsg } from '../api/client';
 import PageHeader from '../components/PageHeader';
 import StatusBadge from '../components/StatusBadge';
+import { UsYearBannerLoaded, UsPayrollSafeguards } from '../components/UsPayrollSafeguards';
 import { amt } from '../lib/payroll';
 import { fmtDate } from '../lib/region';
 import { isMoney } from '../lib/accountChoices';
@@ -111,7 +112,7 @@ export default function UsPayrollRun() {
     );
   }
   if (!run) {
-    return <div className="flex items-center justify-center py-20"><div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" /></div>;
+    return <div className="flex items-center justify-center py-20"><div className="w-6 h-6 border-2 border-orange-600 border-t-transparent rounded-full animate-spin" /></div>;
   }
 
   const isDraft = run.status === 'DRAFT';
@@ -167,6 +168,8 @@ export default function UsPayrollRun() {
       </p>
 
       {actionError && <div className="card mb-4 text-sm text-red-600">{actionError}</div>}
+      <UsYearBannerLoaded />
+      {isDraft && <UsPayrollSafeguards key={actionError} year={Number(run.payDate.slice(0, 4))} />}
 
       {skipped.length > 0 && (
         <div className="card mb-4 bg-amber-50 border-amber-200">

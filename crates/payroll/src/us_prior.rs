@@ -1,10 +1,10 @@
-//! D83: US payroll paid before the company started using TallyCheck in the same year, by another
+//! D83: US payroll paid before the company started using Tabrix in the same year, by another
 //! provider or by hand. Each row is one employee's pay (or a month's or quarter's total) on a pay
 //! date, with the figures the old provider's register shows. Nothing is posted to the ledger (that
 //! money is already in the opening balances). The rows count towards the year-to-date wage limits
 //! of every later pay run (social security, FUTA, state unemployment, Additional Medicare) and are
 //! included in Forms 941, 940, W-2 and the state forms; their taxes count as deposited by the
-//! previous provider. A row must be dated before the employee's first posted TallyCheck pay run of
+//! previous provider. A row must be dated before the employee's first posted Tabrix pay run of
 //! that year, so nothing is counted twice.
 
 use app_core::ids::new_id;
@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
 
-const SS_WAGE_BASE_2026: i64 = 18_450_000;
 const FUTA_WAGE_BASE: i64 = 700_000;
 
 /// The figures of one row, in cents.
@@ -199,7 +198,7 @@ async fn find_one(conn: &mut SqliteConnection, id: &str) -> AppResult<Prior> {
     row.as_ref().map(from_row).transpose()?.ok_or_else(|| AppError::NotFound(format!("Prior payroll {id} not found")))
 }
 
-/// Wages already counted in `year` before TallyCheck: (social security, Medicare, FUTA, state
+/// Wages already counted in `year` before Tabrix: (social security, Medicare, FUTA, state
 /// unemployment in `suta_state` — None = every state).
 pub async fn wages_in_year(
     conn: &mut SqliteConnection,
@@ -283,7 +282,7 @@ async fn fill(
         return Err(AppError::bad_request("payDate must be between 2000 and 2100"));
     }
     if date > app_core::time::today_local() {
-        return Err(AppError::bad_request("Payroll before TallyCheck can't be dated in the future"));
+        return Err(AppError::bad_request("Payroll before Tabrix can't be dated in the future"));
     }
     let exists: Option<String> = sqlx::query_scalar(r#"SELECT "id" FROM "employees" WHERE "id" = ?1"#)
         .bind(&input.employee_id)
@@ -292,7 +291,7 @@ async fn fill(
     if exists.is_none() {
         return Err(AppError::NotFound(format!("Employee {} not found", input.employee_id)));
     }
-    // Never on or after a pay run TallyCheck already made for the employee that year.
+    // Never on or after a pay run Tabrix already made for the employee that year.
     let first: Option<String> = sqlx::query_scalar(
         r#"SELECT MIN(r."payDate") FROM "us_payroll_lines" l JOIN "us_payroll_runs" r ON r."id" = l."runId"
            WHERE l."employeeId" = ?1 AND r."status" IN ('POSTED','PAID') AND CAST(substr(r."payDate", 1, 4) AS INTEGER) = ?2"#,
@@ -304,7 +303,7 @@ async fn fill(
     if let Some(first) = first {
         if input.pay_date >= first {
             return Err(AppError::bad_request(format!(
-                "Payroll before TallyCheck must be dated before this employee's first pay run in TallyCheck ({first})"
+                "Payroll before Tabrix must be dated before this employee's first pay run in Tabrix ({first})"
             )));
         }
     }
@@ -334,7 +333,20 @@ async fn fill(
     let fica_base = gross - s125;
     let (ss_before, _, futa_before, suta_before) =
         wages_in_year(conn, &input.employee_id, year, Some(&suta_state), except).await?;
-    let ss_wages = c(input.ss_wages).unwrap_or_else(|| fica_base.min((SS_WAGE_BASE_2026 - ss_before).max(0)));
+    // D85: the social security wage base of the row's own year, never the 2026 one reused.
+    let ss_wages = match c(input.ss_wages) {
+        Some(v) => v,
+        None => {
+            let base = crate::us::tables(year)
+                .map_err(|_| {
+                    AppError::bad_request(format!(
+                        "Tabrix has no {year} federal tables, so it can't work out the social security wages.                          Enter the social security wages from the previous provider's records."
+                    ))
+                })?
+                .social_security_wage_base;
+            fica_base.min((base - ss_before).max(0))
+        }
+    };
     let medicare_wages = c(input.medicare_wages).unwrap_or(fica_base);
     let ss_employee = c(input.ss_employee).unwrap_or(0);
     let medicare_employee = c(input.medicare_employee).unwrap_or(0);

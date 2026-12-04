@@ -1,6 +1,6 @@
-# TallyCheck for Claude
+# Tabrix for Claude
 
-Lets Claude answer questions from the books of TallyCheck running on this PC — and, if you
+Lets Claude answer questions from the books of Tabrix running on this PC — and, if you
 allow it, create **draft** invoices, bills, customers and vendors for a person to check and post.
 
 What Claude can never do with it: post, pay, void or delete anything; open payroll, employees,
@@ -16,10 +16,11 @@ Settings → Integrations → **Claude (AI assistant)** → **+ New key**. Leave
 questions only. Copy the key (`cak_…`) — it is shown once. The window also shows ready-made setup
 for Claude Desktop and Claude Code with the right paths.
 
-The connector program, `tallycheck-mcp.exe`, is installed next to the app
-(usually `%LOCALAPPDATA%\TallyCheck\tallycheck-mcp.exe`). The app must be open while Claude
-uses it. Older versions installed it as `cenango-mcp.exe` and read `CENANGO_API_KEY` /
-`CENANGO_API_URL`; both names still work.
+The connector program, `tabrix-mcp.exe`, is installed next to the app
+(usually `%LOCALAPPDATA%\Tabrix\tabrix-mcp.exe`). The app must be open while Claude
+uses it. Older versions installed it as `tallycheck-mcp.exe` (reading `TALLYCHECK_API_KEY` /
+`TALLYCHECK_API_URL`) or `cenango-mcp.exe` (`CENANGO_API_KEY` / `CENANGO_API_URL`); all those
+names still work.
 
 ## 2a. Claude Desktop
 
@@ -28,9 +29,9 @@ Settings → Developer → Edit Config, and add (with your key and path):
 ```json
 {
   "mcpServers": {
-    "tallycheck": {
-      "command": "C:\\Users\\<you>\\AppData\\Local\\TallyCheck\\tallycheck-mcp.exe",
-      "env": { "TALLYCHECK_API_KEY": "cak_…", "TALLYCHECK_API_URL": "http://127.0.0.1:47800" }
+    "tabrix": {
+      "command": "C:\\Users\\<you>\\AppData\\Local\\Tabrix\\tabrix-mcp.exe",
+      "env": { "TABRIX_API_KEY": "cak_…", "TABRIX_API_URL": "http://127.0.0.1:47800" }
     }
   }
 }
@@ -55,7 +56,7 @@ Then in Claude Code:
 Or without the plugin, only the connector:
 
 ```
-claude mcp add tallycheck -e TALLYCHECK_API_KEY=cak_… -- "C:\…\tallycheck-mcp.exe"
+claude mcp add tabrix -e TABRIX_API_KEY=cak_… -- "C:\…\tabrix-mcp.exe"
 ```
 
 ## What is included

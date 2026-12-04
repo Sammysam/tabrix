@@ -7,8 +7,10 @@ export default function AuthShell({ children }: { children: ReactNode }) {
     <div className="h-screen overflow-auto flex items-center justify-center p-6 bg-[#e9ecef]">
       <div className="w-full max-w-[420px] bg-white border border-[#cfcfcf] rounded-lg shadow-[0_16px_40px_rgba(0,0,0,0.18)] overflow-hidden">
         <div className="flex flex-col items-center px-6 pt-6 pb-4 bg-white border-b-[3px] border-orange-500">
-          <img src="/tallycheck-mark.png" alt="" className="h-16 w-16 object-contain" />
-          <img src="/Logo_tallycheck.png" alt="TallyCheck" className="mt-2 h-8 w-auto" />
+          <img src="/tabrix-mark.png" alt="" className="h-14 w-auto object-contain" />
+          <p className="mt-2 text-[1.75rem] font-extrabold leading-none tracking-[-0.03em] text-[#1b1b1b]" aria-label="Tabrix">
+            Tab<span className="brand-gradient">rix</span>
+          </p>
           <p className="mt-1.5 text-[11px] font-medium uppercase tracking-[0.18em] text-gray-500">Accounting, invoicing &amp; payroll</p>
         </div>
         <div className="px-6 py-5">{children}</div>

@@ -23,6 +23,8 @@ impl Mcp {
 
     fn start_as(exe: &str, url: (&str, &str), key: (&str, &str)) -> Result<Mcp, Box<dyn std::error::Error>> {
         let mut child = tokio::process::Command::new(exe)
+            .env_remove("TABRIX_API_URL")
+            .env_remove("TABRIX_API_KEY")
             .env_remove("TALLYCHECK_API_URL")
             .env_remove("TALLYCHECK_API_KEY")
             .env_remove("CENANGO_API_URL")
@@ -173,8 +175,14 @@ async fn claude_reads_the_books_and_creates_only_drafts() -> TestResult {
     // No key at all: a clear message, not a crash.
     let mut keyless = Mcp::start(&base, "")?;
     let (msg, err) = keyless.tool("list_invoices", json!({})).await?;
-    assert!(err && msg.contains("TALLYCHECK_API_KEY") && msg.contains("CENANGO_API_KEY"), "{msg}");
-    // The TallyCheck names: `tallycheck-mcp.exe` with TALLYCHECK_API_URL / TALLYCHECK_API_KEY.
+    assert!(err && msg.contains("TABRIX_API_KEY") && msg.contains("TALLYCHECK_API_KEY"), "{msg}");
+    // D90: `tabrix-mcp.exe` with TABRIX_API_URL / TABRIX_API_KEY.
+    let mut tabrix =
+        Mcp::start_as(env!("CARGO_BIN_EXE_tabrix-mcp"), ("TABRIX_API_URL", &base), ("TABRIX_API_KEY", &read_key))?;
+    tabrix.rpc("initialize", json!({"protocolVersion": "2025-06-18"})).await?;
+    let (text, err) = tabrix.tool("list_invoices", json!({})).await?;
+    assert!(!err, "{text}");
+    // The names before D90: `tallycheck-mcp.exe` with TALLYCHECK_API_URL / TALLYCHECK_API_KEY.
     let mut renamed = Mcp::start_as(
         env!("CARGO_BIN_EXE_tallycheck-mcp"),
         ("TALLYCHECK_API_URL", &base),

@@ -113,7 +113,7 @@ export default function ForgotPassword() {
       <div className="mb-4">
         <h1 className="text-lg font-semibold text-gray-900">{what === 'username' ? 'Forgot your email?' : 'Forgot your password?'}</h1>
         <p className="text-sm text-gray-500 mt-1">
-          {what === 'username' ? 'Find the email (or username) you sign in with.' : 'Set a new password for your TallyCheck user.'}
+          {what === 'username' ? 'Find the email (or username) you sign in with.' : 'Set a new password for your Tabrix user.'}
         </p>
       </div>
 
@@ -131,7 +131,7 @@ export default function ForgotPassword() {
       {what === 'username' && found && (
         <div className="space-y-3" data-testid="found-usernames">
           <p className="text-sm text-gray-700">
-            {way === 'key' ? 'This recovery key belongs to:' : 'The TallyCheck users on this PC:'}
+            {way === 'key' ? 'This recovery key belongs to:' : 'The Tabrix users on this PC:'}
           </p>
           <ul className="space-y-1.5">
             {found.map((u) => (
@@ -155,8 +155,8 @@ export default function ForgotPassword() {
         <form onSubmit={findUsername} className="space-y-3.5">
           {way === 'windows' ? (
             <p className="text-xs text-gray-600 bg-gray-50 px-3 py-2 rounded-lg">
-              Windows will ask you to confirm it's you. Then the usernames of this PC's TallyCheck users are shown.
-              This works only on the main PC, for the Windows user that runs TallyCheck.
+              Windows will ask you to confirm it's you. Then the usernames of this PC's Tabrix users are shown.
+              This works only on the main PC, for the Windows user that runs Tabrix.
             </p>
           ) : (
             <div>
@@ -191,7 +191,7 @@ export default function ForgotPassword() {
         {way === 'windows' && (
           <p className="text-xs text-gray-600 bg-gray-50 px-3 py-2 rounded-lg">
             Windows will ask you to confirm it's you — with your Windows PIN, fingerprint, face or Windows password.
-            This works only on the main PC, for the Windows user that runs TallyCheck.
+            This works only on the main PC, for the Windows user that runs Tabrix.
           </p>
         )}
         <div>
@@ -237,8 +237,8 @@ export default function ForgotPassword() {
           ? 'No recovery key? An administrator can see every username under Administration → Users.'
           : 'No recovery key? Another administrator can reset your password under Administration → Users.'}
         {!windowsOk && !isMac && (what === 'username'
-          ? ' On the main PC, the TallyCheck desktop app can also show it after your Windows sign-in.'
-          : ' On the main PC, the TallyCheck desktop app can also reset it with your Windows sign-in.')}
+          ? ' On the main PC, the Tabrix desktop app can also show it after your Windows sign-in.'
+          : ' On the main PC, the Tabrix desktop app can also reset it with your Windows sign-in.')}
       </p>
       <button type="button" onClick={() => navigate('/login')} className="mt-3 text-xs text-orange-700 hover:underline">
         ← Back to sign in

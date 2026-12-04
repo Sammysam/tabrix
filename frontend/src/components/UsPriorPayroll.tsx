@@ -6,7 +6,7 @@ import { toast } from '../lib/toast';
 import { usd } from '../lib/usPayroll';
 
 /**
- * D83: payroll paid before the company started using TallyCheck this year (another provider or
+ * D83: payroll paid before the company started using Tabrix this year (another provider or
  * by hand). It never reaches the ledger; it counts towards the year's wage limits and is part of
  * Forms 941, 940, W-2 and the state forms, as already deposited by the previous provider.
  */
@@ -60,7 +60,7 @@ export default function UsPriorPayroll() {
   const load = useCallback(() => {
     api.get('/payroll/us/prior', { params: { year } })
       .then((r) => setRows(r.data.rows))
-      .catch((e) => setError(errMsg(e, 'Could not load payroll before TallyCheck')));
+      .catch((e) => setError(errMsg(e, 'Could not load payroll before Tabrix')));
   }, [year]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -85,14 +85,14 @@ export default function UsPriorPayroll() {
     if (!form) return;
     setBusy(true);
     setError('');
-    // Figures left empty are worked out by TallyCheck (wages from the gross, the year's limits).
+    // Figures left empty are worked out by Tabrix (wages from the gross, the year's limits).
     const body: Record<string, unknown> = { employeeId: form.employeeId, payDate: form.payDate, notes: form.notes || null };
     if (form.workState.trim()) body.workState = form.workState.trim().toUpperCase();
     for (const k of ALL) if (form[k].trim() !== '') body[k] = Number(form[k]);
     try {
       if (editing) await api.put(`/payroll/us/prior/${editing}`, body);
       else await api.post('/payroll/us/prior', body);
-      toast(editing ? 'Payroll before TallyCheck changed' : 'Payroll before TallyCheck entered');
+      toast(editing ? 'Payroll before Tabrix changed' : 'Payroll before Tabrix entered');
       setForm(null);
       load();
     } catch (err) {
@@ -103,7 +103,7 @@ export default function UsPriorPayroll() {
   };
 
   const remove = async (p: PriorRow) => {
-    if (!(await askConfirm(`Remove ${p.employeeName}'s payroll of ${fmtDate(p.payDate)} from before TallyCheck? The forms and wage limits will no longer count it.`))) return;
+    if (!(await askConfirm(`Remove ${p.employeeName}'s payroll of ${fmtDate(p.payDate)} from before Tabrix? The forms and wage limits will no longer count it.`))) return;
     try {
       await api.delete(`/payroll/us/prior/${p.id}`);
       toast('Removed');
@@ -124,18 +124,18 @@ export default function UsPriorPayroll() {
   const total = (k: string) => rows.reduce((s, r) => s + Number(r[k] ?? 0), 0);
 
   return (
-    <div className="card mb-5" aria-label="Payroll before TallyCheck">
+    <div className="card mb-5" aria-label="Payroll before Tabrix">
       <div className="flex items-center justify-between mb-1">
-        <h3 className="text-sm font-semibold text-gray-700">Payroll before TallyCheck</h3>
+        <h3 className="text-sm font-semibold text-gray-700">Payroll before Tabrix</h3>
         <div className="flex items-center gap-2">
           <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="Year" className="!w-24">
             {[0, 1, 2].map((d) => Number(todayIso().slice(0, 4)) - d).map((y) => <option key={y} value={y}>{y}</option>)}
           </select>
-          {!form && <button type="button" className="btn btn-secondary" onClick={startNew}>+ Enter payroll paid before TallyCheck</button>}
+          {!form && <button type="button" className="btn btn-secondary" onClick={startNew}>+ Enter payroll paid before Tabrix</button>}
         </div>
       </div>
       <p className="text-xs text-gray-500 mb-3">
-        Started TallyCheck part-way through the year? Enter what each employee was already paid this year — from your
+        Started Tabrix part-way through the year? Enter what each employee was already paid this year — from your
         previous provider's payroll register, one line per pay date or one per month or quarter. It is not posted to the
         ledger (your opening balances already hold it), but it counts towards the social security, FUTA and state
         unemployment limits, and it is included in Forms 941, 940 and W-2 as already deposited.

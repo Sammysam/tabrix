@@ -96,9 +96,9 @@ def main() -> int:
     rust = sorted(rust_packages(), key=lambda p: (p["name"].lower(), p["version"]))
     npm = sorted(npm_packages(), key=lambda p: (p["name"].lower(), p["version"]))
     lines = [
-        "TallyCheck — third-party software notices",
+        "Tabrix — third-party software notices",
         "",
-        "TallyCheck is Copyright (C) 2026 Cenango (Pvt) Ltd and is licensed under the MIT License",
+        "Tabrix is Copyright (C) 2026 Cenango (Pvt) Ltd and is licensed under the MIT License",
         "(LICENSE-MIT) or the Apache License 2.0 (LICENSE-APACHE), at your option; see NOTICE.",
         "It is built with the libraries below, each under its own license, reproduced here as shipped.",
         "",

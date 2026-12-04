@@ -21,14 +21,14 @@ export default function RecoveryKeyCard({
   const [savedAs, setSavedAs] = useState('');
 
   const text = [
-    'TallyCheck password recovery key',
+    'Tabrix password recovery key',
     '',
     `Sign in as:    ${username}`,
     `Recovery key:  ${recoveryKey}`,
     `Made on:       ${new Date().toLocaleString()}`,
     '',
-    'If you forget your password, click "Forgot password?" on the TallyCheck sign-in screen',
-    'and enter your email (or username) and this key. Each key works once; TallyCheck then gives you a new one.',
+    'If you forget your password, click "Forgot password?" on the Tabrix sign-in screen',
+    'and enter your email (or username) and this key. Each key works once; Tabrix then gives you a new one.',
     'Keep this somewhere safe and private, away from the computer.',
   ].join('\r\n');
 
@@ -45,7 +45,7 @@ export default function RecoveryKeyCard({
   // The link is put in the page and the file kept for a while: the desktop window (WebView2)
   // starts saving only after the click, so a file thrown away at once was never saved.
   const download = () => {
-    const name = `TallyCheck recovery key - ${username}.txt`.replace(/[\\/:*?"<>|]+/g, ' ');
+    const name = `Tabrix recovery key - ${username}.txt`.replace(/[\\/:*?"<>|]+/g, ' ');
     const url = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
@@ -69,11 +69,11 @@ export default function RecoveryKeyCard({
     if (!w) return;
     const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
     w.document.write(
-      `<html><head><title>TallyCheck recovery key</title></head><body style="font-family:Arial,sans-serif;padding:32px">` +
-        `<h2>TallyCheck password recovery key</h2><p>Sign in as: <b>${esc(username)}</b></p>` +
+      `<html><head><title>Tabrix recovery key</title></head><body style="font-family:Arial,sans-serif;padding:32px">` +
+        `<h2>Tabrix password recovery key</h2><p>Sign in as: <b>${esc(username)}</b></p>` +
         `<p style="font-family:Consolas,monospace;font-size:22px;letter-spacing:2px;border:2px dashed #ea580c;padding:14px;display:inline-block">${esc(recoveryKey)}</p>` +
         `<p>If you forget your password, click <b>Forgot password?</b> on the sign-in screen and enter your email (or username) and this key.<br/>` +
-        `Each key works once; TallyCheck then gives you a new one. Keep this paper somewhere safe and private.</p></body></html>`,
+        `Each key works once; Tabrix then gives you a new one. Keep this paper somewhere safe and private.</p></body></html>`,
     );
     w.document.close();
     w.focus();

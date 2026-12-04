@@ -2,7 +2,7 @@
 three window buttons, rounded corners, soft shadow) on an original desktop background, at exactly
 2880 x 1800.
 
-    python3 tools/appstore_frame.py <screenshots-dir> <output-dir> [--title TallyCheck]
+    python3 tools/appstore_frame.py <screenshots-dir> <output-dir> [--title Tabrix]
 
 Expects screenshots of the app's content at 2640 x 1560 (appstore-shots.mjs with
 SHOT_SIZE=1320x780). Needs Pillow (pip install pillow).
@@ -88,7 +88,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument('src')
     p.add_argument('out')
-    p.add_argument('--title', default='TallyCheck')
+    p.add_argument('--title', default='Tabrix')
     p.add_argument('--background-only', action='store_true')
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)

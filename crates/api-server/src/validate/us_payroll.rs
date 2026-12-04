@@ -764,7 +764,7 @@ pub fn state_rule(body: Map<String, Value>) -> Result<(StateRule, Option<String>
     Ok((rule, opt_string(&m, "notes")))
 }
 
-/// D83 figure names of a row of payroll before TallyCheck (`gross` is required).
+/// D83 figure names of a row of payroll before Tabrix (`gross` is required).
 const PRIOR_AMOUNTS: &[&str] = &[
     "gross",
     "pretax401k",
@@ -787,7 +787,7 @@ const PRIOR_AMOUNTS: &[&str] = &[
     "stateIncomeTax",
 ];
 
-/// D83: one row of payroll before TallyCheck. Figures left out are worked out by the server.
+/// D83: one row of payroll before Tabrix. Figures left out are worked out by the server.
 pub fn prior(body: Map<String, Value>) -> Result<payroll::us_prior::PriorInput, AppError> {
     let mut v = Validator::new(body);
     to_number(&mut v, PRIOR_AMOUNTS);

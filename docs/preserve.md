@@ -5,7 +5,7 @@ program is replaced by every update. **Preserve** is a pre-flight that runs on e
 of every release and blocks the change when something that cannot be replaced is at risk. It is not the
 code CI (that checks that the code works); it checks that **an installed copy, with real books, will
 still work after the update**. The security audit of dependencies is separate (`tools/audit.ps1`, `docs/ci-cd.md`) and runs in the same
-step. (The other two TallyCheck apps have the same idea; the web server's
+step. (The other two Tabrix apps have the same idea; the web server's
 `docs/preserve.md` has their full list. This app has no server, so it has no keys to check and no
 production database to copy.)
 
@@ -19,7 +19,7 @@ the update key and address, the format of encrypted files, and the app's identit
 | P4 | **Migrations append-only.** Every migration released so far (`preserve/migrations.lock.json`) is still here, byte for byte; new ones are newer than the last released one; names are well formed and versions unique. A release also compares with every earlier `v*` tag (the one known edit, D74, is allowed exactly as the app allows it) | every push, every release | none |
 | P5 | **No unapproved destructive migration.** A migration not yet released may not `DROP TABLE/COLUMN/TRIGGER/VIEW`, `DELETE` or `UPDATE` without `WHERE`, or `REPLACE INTO`. (Trigger bodies are not part of the migration.) | every push, every release | approval file |
 | P6 | **Migrations on a scratch copy.** The released migrations are applied to an empty in-memory SQLite database, then the new ones; no table, column, trigger or view may disappear; `integrity_check` and `foreign_key_check` must be clean | every push, every release | an approved P5 migration |
-| P8 | **App identity unchanged.** `identifier`, `productName`, the update public key, the update address, the data folder names (`TallyCheckData`, `CenangoAccounting`), the installer mode and the Microsoft Store package name equal `preserve/desktop-identity.json` | every push, every release | none |
+| P8 | **App identity unchanged.** `identifier`, `productName`, the update public key, the update address, the data folder names (`TabrixData`, `TallyCheckData`, `CenangoAccounting`; D90 moved the first two), the installer mode and the Microsoft Store package name equal `preserve/desktop-identity.json` | every push, every release | none |
 | P9 | **Versions only go up.** `tauri.conf.json` and `Cargo.toml` agree and are not below the last release; for a release: equal to the tag and higher than every earlier tag | every push (first half), every release | none |
 | P10 | **The update feed answers** with a valid `latest.json` (url and signature for each platform). A warning only: the release itself replaces the feed | every release | warning only |
 | P12 | **Data formats unchanged.** `crates/documents/tests/fixtures/reference_encryption.json` equals `preserve/format-fixtures.json`: files sealed by an older version must still open | every push, every release | approval file |

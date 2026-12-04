@@ -1,4 +1,4 @@
-# D58: builds the Mac App Store version of TallyCheck (sandboxed, universal) with
+# D58: builds the Mac App Store version of Tabrix (sandboxed, universal) with
 # tools/build_macos_appstore.sh and uploads it to App Store Connect, where it appears in TestFlight.
 # Submitting for review stays a person's job in App Store Connect.
 #
@@ -121,7 +121,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: TallyCheck-MacAppStore
+          name: Tabrix-MacAppStore
           path: target/macos-appstore/*.pkg
           if-no-files-found: error
 
@@ -139,7 +139,7 @@ jobs:
           umask 077
           mkdir -p ~/.appstoreconnect/private_keys
           printf '%s' "$APPLE_API_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8
-          PKG=$(ls target/macos-appstore/TallyCheck_*.pkg | head -1)
+          PKG=$(ls target/macos-appstore/Tabrix_*.pkg | head -1)
           echo "Uploading $PKG (build ${{ github.run_number }})"
           xcrun altool --upload-app --type macos --file "$PKG" \
             --apiKey "$APPLE_API_KEY" --apiIssuer "$APPLE_API_ISSUER" --output-format normal

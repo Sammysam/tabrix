@@ -6,7 +6,7 @@
 //! more than N days old (and right after start if one is overdue). Old scheduled backups beyond `keep` are deleted,
 //! newest kept; files made by hand are never deleted.
 
-use crate::create::{create_backup, BackupInfo, EXTENSION, FILE_PREFIX, LEGACY_FILE_PREFIX};
+use crate::create::{create_backup, BackupInfo, EXTENSION, FILE_PREFIX, LEGACY_FILE_PREFIXES};
 use crate::keys;
 use crate::BackupResult;
 use database::Db;
@@ -121,9 +121,9 @@ pub fn next_due(settings: &Settings, status: &Status) -> Option<String> {
     }
 }
 
-/// The timestamp part of a backup file name made by the app, under its current or old prefix.
+/// The timestamp part of a backup file name made by the app, under its current or an old prefix.
 fn stamp_of(name: &str) -> Option<&str> {
-    name.strip_prefix(FILE_PREFIX).or_else(|| name.strip_prefix(LEGACY_FILE_PREFIX))
+    std::iter::once(FILE_PREFIX).chain(LEGACY_FILE_PREFIXES).find_map(|prefix| name.strip_prefix(prefix))
 }
 
 /// Deletes the oldest scheduled backups beyond `keep`.

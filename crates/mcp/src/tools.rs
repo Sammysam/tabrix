@@ -3,7 +3,7 @@
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
-pub const INSTRUCTIONS: &str = "TallyCheck: an offline accounting app running on this PC. \
+pub const INSTRUCTIONS: &str = "Tabrix: an offline accounting app running on this PC. \
 Use these tools to answer questions from the company's books (invoices, bills, payments, reports, \
 products and stock, bank transactions waiting to be matched). Amounts are in the company's currency \
 unless a currency is given. If the key allows it, you can create DRAFT invoices, bills, customers \
@@ -17,29 +17,31 @@ pub struct Api {
     http: reqwest::Client,
 }
 
-/// A setting from the environment: the TallyCheck name first, then the name used before the
-/// rename. Blank values count as not set.
-fn env_var(name: &str, older: &str) -> Option<String> {
-    [name, older].iter().filter_map(|n| std::env::var(n).ok()).map(|v| v.trim().to_string()).find(|v| !v.is_empty())
+/// A setting from the environment: the Tabrix name first, then the names used before the renames
+/// (TallyCheck, Cenango). Blank values count as not set.
+fn env_var(names: &[&str]) -> Option<String> {
+    names.iter().filter_map(|n| std::env::var(n).ok()).map(|v| v.trim().to_string()).find(|v| !v.is_empty())
 }
 
 impl Api {
     pub fn from_env() -> Api {
-        let base = env_var("TALLYCHECK_API_URL", "CENANGO_API_URL").unwrap_or_else(|| "http://127.0.0.1:47800".into());
-        let key = env_var("TALLYCHECK_API_KEY", "CENANGO_API_KEY");
+        let base = env_var(&["TABRIX_API_URL", "TALLYCHECK_API_URL", "CENANGO_API_URL"])
+            .unwrap_or_else(|| "http://127.0.0.1:47800".into());
+        let key = env_var(&["TABRIX_API_KEY", "TALLYCHECK_API_KEY", "CENANGO_API_KEY"]);
         let http = reqwest::Client::builder().timeout(Duration::from_secs(60)).build().unwrap_or_default();
         Api { base: base.trim_end_matches('/').to_string(), key, http }
     }
 
     async fn send(&self, req: reqwest::RequestBuilder) -> Result<Value, String> {
         let key = self.key.as_deref().ok_or_else(|| {
-            "No key: set TALLYCHECK_API_KEY (or the older CENANGO_API_KEY) to a key made in TallyCheck under Settings → Integrations → Claude."
+            "No key: set TABRIX_API_KEY (or the older TALLYCHECK_API_KEY / CENANGO_API_KEY) to a key made in Tabrix under Settings → Integrations → Claude."
                 .to_string()
         })?;
-        let res =
-            req.bearer_auth(key).send().await.map_err(|e| {
-                format!("TallyCheck is not reachable at {} ({e}). Is the app open on this PC?", self.base)
-            })?;
+        let res = req
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|e| format!("Tabrix is not reachable at {} ({e}). Is the app open on this PC?", self.base))?;
         let status = res.status().as_u16();
         let body: Value = res.json().await.unwrap_or(Value::Null);
         if (200..300).contains(&status) {

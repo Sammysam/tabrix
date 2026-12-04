@@ -96,7 +96,7 @@ struct Paid {
     suta_surcharge_rate: Option<i64>,
     leave: Vec<crate::us_leave::Contribution>,
     local: Vec<crate::us_leave::Contribution>,
-    /// D83: payroll before TallyCheck gives its Additional Medicare wages itself.
+    /// D83: payroll before Tabrix gives its Additional Medicare wages itself.
     additional_wages_given: Option<i64>,
 }
 
@@ -202,14 +202,14 @@ async fn paid_lines(conn: &mut SqliteConnection, from: &str, to: &str) -> AppRes
         })
         .collect::<AppResult<Vec<Paid>>>()
         .map(|mut v| {
-            // D83: payroll before TallyCheck joins the lines; a stable sort keeps each day's order.
+            // D83: payroll before Tabrix joins the lines; a stable sort keeps each day's order.
             v.extend(prior_lines(&prior));
             v.sort_by(|a, b| a.pay_date.cmp(&b.pay_date));
             v
         })
 }
 
-/// D83: payroll before TallyCheck as paid lines, so every form includes it.
+/// D83: payroll before Tabrix as paid lines, so every form includes it.
 fn prior_lines(rows: &[crate::us_prior::Prior]) -> Vec<Paid> {
     rows.iter()
         .map(|p| {
@@ -275,7 +275,7 @@ async fn deposits(conn: &mut SqliteConnection, from: &str, to: &str, types: &[&s
     .bind(&types)
     .fetch_one(&mut *conn)
     .await?;
-    // D83: what the previous provider deposited for payroll before TallyCheck.
+    // D83: what the previous provider deposited for payroll before Tabrix.
     let types: Vec<&str> = serde_json::from_str(&types).unwrap_or_default();
     Ok(total + crate::us_prior::deposited(conn, from, to, &types).await?)
 }

@@ -29,8 +29,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Sign-in details for the demo copy only; also listed in docs/demo/README.md.
 const ADMIN = { username: 'admin', password: 'LoneStarDemo2026' };
 const USERS = [
-  { username: 'emily.accounts', password: 'LoneStarAcct26', role: 'Accountant' },
-  { username: 'owner.view', password: 'LoneStarView26', role: 'Viewer' },
+  { username: 'emily.accounts', email: 'emily.accounts@example.com', password: 'LoneStarAcct26', role: 'Accountant' },
+  { username: 'owner.view', email: 'owner.view@example.com', password: 'LoneStarView26', role: 'Viewer' },
 ];
 
 // ── Browser plumbing (Chrome DevTools Protocol, as in smoke.mjs) ─────────────
@@ -381,11 +381,15 @@ try {
   await phase('Users: an accountant and a read-only owner', async () => {
     const existing = (await api('GET', '/api/users')).body ?? [];
     const names = new Set((Array.isArray(existing) ? existing : existing.items ?? []).map((x) => x.username));
+    // D86: the AI assistant's introduction would cover the screens; "Later" for this session.
+    await evaluate(`sessionStorage.setItem('aiIntroLater', '1')`);
     for (const u of USERS) {
       if (names.has(u.username)) continue; // made by an earlier, interrupted run
       await go('/users');
       await clickText('+ New User');
       await waitFor(`!!document.querySelector('input[placeholder=Username]')`, 'user form');
+      // D84: a new user signs in with an email; the username stays as given.
+      await set('input[placeholder="name@company.com"]', u.email);
       await set('input[placeholder=Username]', u.username);
       await set('input[placeholder="Password (min 8 chars)"]', u.password);
       // The form asks for the password twice ("Type it again").
@@ -422,7 +426,7 @@ try {
       await set('input[placeholder="Code (e.g. 1000)"]', code);
       await set('input[placeholder="Account Name"]', name);
       await choose('select[aria-label="Account type"]', type);
-      await set('input[placeholder^="Subtype"]', subtype);
+      if (subtype) await choose('select[aria-label="Subtype"]', subtype); // D81: a list
       if (currency) await choose('select[aria-label="Account currency"]', currency);
       await clickText('Save Account');
       await waitFor(has(name), `account ${code}`);
@@ -434,7 +438,8 @@ try {
     await clickText('+ New Tax Code');
     await set('input[placeholder="e.g. Sales tax 6.25%"]', 'Sales Tax 8.25%');
     await set('input[placeholder="e.g. 6.25"]', '8.25');
-    await clickText('Add Sales Tax Payable and Sales Tax Receivable');
+    // D79 / D82: US sales tax on purchases is part of the cost, so only the payable account is added.
+    await clickText('Add Sales Tax Payable');
     await waitFor(`!!document.querySelector('select[aria-label="Sales tax account"]')?.value`, 'sales tax account');
     await clickText('Save Tax Code');
     await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('Sales Tax 8.25%'))`, 'sales tax row');
@@ -781,6 +786,9 @@ try {
   });
 
   await phase('US payroll April – October: post, pay, Form 941 deposits', async () => {
+    // D85: the administrator accepts the 2026 notice and confirms Texas' unverified unemployment figures.
+    await api('POST', '/api/payroll/us/acknowledgement/2026');
+    await api('POST', '/api/payroll/us/confirmations/suta/TX/2026');
     const months = [['04', 30], ['05', 31], ['06', 30], ['07', 31], ['08', 31], ['09', 30], ['10', 31]];
     for (const [mm, last] of months) {
       const end = `2026-${mm}-${last}`;

@@ -131,7 +131,7 @@ def project(**changes) -> Path:
     (root / "src-tauri" / "src" / "updates.rs").write_text(
         f'const UPDATE_FEED: Option<&str> = Some("{changes.get("feed", "https://example.com/latest.json")}");', encoding="utf-8")
     (root / "crates" / "app-core" / "src" / "config.rs").write_text(
-        f'pub const APP_DIR_NAME: &str = "{changes.get("dir", "AppData")}";\npub const LEGACY_APP_DIR_NAME: &str = "Old";', encoding="utf-8")
+        f'pub const APP_DIR_NAME: &str = "{changes.get("dir", "AppData")}";\npub const LEGACY_APP_DIR_NAME: &str = "Old";\npub const OLDEST_APP_DIR_NAME: &str = "Older";', encoding="utf-8")
     (root / ".github" / "workflows" / "msix.yml").write_text(f'  MSIX_IDENTITY_NAME: {changes.get("msix", "Co.App")}\n', encoding="utf-8")
     return root
 

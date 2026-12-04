@@ -2,7 +2,7 @@
 //! date. The screen reads the old system's exports and sends the mapped rows here as text; one
 //! conversion is one transaction, and a preview runs the same code and rolls back.
 //!
-//! * Accounts: each old account is matched to a TallyCheck account or created.
+//! * Accounts: each old account is matched to a Tabrix account or created.
 //! * Customers / vendors: new names are created; names already in the list are used as they are.
 //! * Unpaid invoices and bills each become a POSTED document against 3900 Opening Balance Equity
 //!   (Dr 1100 / Cr 3900 and Dr 3900 / Cr 2000), dated as in the old system, so they can be paid,
@@ -41,7 +41,7 @@ pub const MAX_ROWS: usize = 10_000;
 pub struct AccountRow {
     /// The old system's account as written in its files (number and / or name).
     pub key: String,
-    /// An existing TallyCheck account to use; otherwise one is created from code / name / type.
+    /// An existing Tabrix account to use; otherwise one is created from code / name / type.
     pub account_id: Option<String>,
     pub code: String,
     pub name: String,
@@ -308,7 +308,7 @@ pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) 
                     totals.accounts_matched += 1;
                 }
                 Some(acc) => issues.push("accounts", n, &a.key, format!("{} {} is inactive", acc.code, acc.name)),
-                None => issues.push("accounts", n, &a.key, "The chosen TallyCheck account no longer exists"),
+                None => issues.push("accounts", n, &a.key, "The chosen Tabrix account no longer exists"),
             }
             continue;
         }
@@ -484,7 +484,7 @@ pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) 
                     section,
                     n,
                     label,
-                    "Dated after the cut-over date; enter it in TallyCheck as a normal document instead",
+                    "Dated after the cut-over date; enter it in Tabrix as a normal document instead",
                 );
                 continue;
             }
@@ -552,7 +552,7 @@ pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) 
             } else {
                 format!("Opening balance: {source} {what} {number}")
             };
-            let note = format!("Brought in from {source} on the cut-over to TallyCheck ({cutover}).");
+            let note = format!("Brought in from {source} on the cut-over to Tabrix ({cutover}).");
             let saved: AppResult<String> = in_savepoint!(&mut tx, {
                 async {
                     if is_invoice {

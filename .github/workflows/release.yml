@@ -1,4 +1,4 @@
-# D77: builds the TallyCheck installer from this public repository, makes the update signature
+# D77: builds the Tabrix installer from this public repository, makes the update signature
 # and latest.json for the in-app updater (D45) and puts everything in a DRAFT GitHub release.
 # A person checks the draft and publishes it; only a published release reaches the app.
 # The installer is not code-signed (SignPath, D48, is no longer used), so Windows SmartScreen
@@ -10,7 +10,7 @@
 
 name: Release
 
-# Run by hand only (Actions → Release → Run workflow): TallyCheck is released through the
+# Run by hand only (Actions → Release → Run workflow): Tabrix is released through the
 # Microsoft Store and the Mac app, so a version tag does not build the direct installer.
 on:
   workflow_dispatch:
@@ -92,7 +92,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           $v = $env:VERSION
-          $exe = "TallyCheck_${v}_x64-setup.exe"
+          $exe = "Tabrix_${v}_x64-setup.exe"
           $bundle = "target/release/bundle/nsis"
           Remove-Item "$bundle/$exe.sig" -ErrorAction SilentlyContinue
           npx --no-install tauri signer sign "$bundle/$exe"
@@ -108,5 +108,5 @@ jobs:
         run: |
           $v = $env:VERSION
           $bundle = "target/release/bundle/nsis"
-          gh release create "v$v" --draft --title "TallyCheck $v" --notes "Draft: check, then publish." `
-            "$bundle/TallyCheck_${v}_x64-setup.exe" "$bundle/TallyCheck-setup.exe" "$bundle/latest.json"
+          gh release create "v$v" --draft --title "Tabrix $v" --notes "Draft: check, then publish." `
+            "$bundle/Tabrix_${v}_x64-setup.exe" "$bundle/Tabrix-setup.exe" "$bundle/TallyCheck-setup.exe" "$bundle/latest.json"

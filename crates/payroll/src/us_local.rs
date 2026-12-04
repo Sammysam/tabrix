@@ -540,6 +540,21 @@ mod catalog_tests {
     }
 
     #[test]
+    fn built_in_formulas_cover_only_their_year() {
+        // D85: NYC-2026 etc. are refused for 2027 pay dates; plain rates are the company's own.
+        assert_eq!(formula_year("NYC-2026"), Some(2026));
+        assert_eq!(formula_year("YONKERS-RES-2026"), Some(2026));
+        assert_eq!(formula_year("MULT-PFA-2026"), Some(2026));
+        for l in catalog().into_iter().filter(|l| l.method == "FORMULA") {
+            assert!(formula_covers(&l, "2026-11-06").is_ok(), "{}", l.code);
+            let e = formula_covers(&l, "2027-01-08").expect_err("2027 refused");
+            assert!(e.user_message().contains("no 2027 figures"), "{}", l.code);
+        }
+        let flat = catalog().into_iter().find(|l| l.method != "FORMULA").expect("a rate");
+        assert!(formula_covers(&flat, "2027-01-08").is_ok());
+    }
+
+    #[test]
     fn official_examples() {
         // Indiana DN #1: weekly $800 with 5 personal, 4 dependent and 2 adopted ($3,000 = 2 x $1,500)
         // exemptions: $326.92 off, 473.08 x 1% (a 1% county) = 4.73.
@@ -803,6 +818,30 @@ pub fn contribution(
 }
 
 /// Every locality on a paycheck; within a group only the largest employee amount is kept.
+/// The tax year a built-in formula was written for (`NYC-2026` → 2026), if it names one.
+pub fn formula_year(formula: &str) -> Option<i32> {
+    formula.split('-').filter(|p| p.len() == 4).find_map(|p| p.parse().ok())
+}
+
+/// D85: a built-in local formula works out only the year it was written for; another year is
+/// refused rather than worked out with the old figures.
+pub fn formula_covers(l: &Locality, pay_date: &str) -> AppResult<()> {
+    if l.method != "FORMULA" {
+        return Ok(());
+    }
+    let year: Option<i32> = pay_date.get(..4).and_then(|y| y.parse().ok());
+    match (l.formula.as_deref().and_then(formula_year), year) {
+        (Some(f), Some(y)) if f == y => Ok(()),
+        (_, y) => {
+            let y = y.map(|y| y.to_string()).unwrap_or_else(|| pay_date.to_string());
+            Err(AppError::bad_request(format!(
+                "Tabrix has no {y} figures for {} yet. Update Tabrix before running {y} payroll.",
+                l.name
+            )))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn contributions(
     plans: &[Plan],
@@ -817,6 +856,7 @@ pub fn contributions(
 ) -> AppResult<Vec<Contribution>> {
     let mut out: Vec<(Option<String>, Contribution)> = Vec::new();
     for p in plans {
+        formula_covers(&p.locality, pay_date)?;
         let y = ytd.get(&p.locality.code).copied().unwrap_or_default();
         let c = contribution(p, gross, pretax_401k, pretax_125, periods, pay_date, pay, married, y)?;
         if c.employee == 0 && c.employer == 0 {

@@ -32,6 +32,8 @@ export interface ReportRow {
   compare?: number;
   /** Bold, with a rule above: a subtotal or total. */
   total?: boolean;
+  /** The statement's bottom line (net income, total liabilities and equity): larger, double rule. */
+  grand?: boolean;
 }
 
 const cents = (v: number) => Math.round(v * 100);
@@ -61,7 +63,7 @@ export function ReportTable({ title, rows, amountHeader = 'Amount', compareHeade
         {rows.map((r) => {
           const change = (cents(r.amount) - cents(r.compare ?? 0)) / 100;
           return (
-            <tr key={r.key} className={r.total ? 'total' : ''}>
+            <tr key={r.key} className={r.grand ? 'total grand' : r.total ? 'total' : ''}>
               <td>{r.label}</td>
               <td className={`num ${r.amount < 0 ? 'neg' : ''}`}>{money(r.amount)}</td>
               {compareHeader && <td className={`num ${(r.compare ?? 0) < 0 ? 'neg' : ''}`}>{money(r.compare ?? 0)}</td>}

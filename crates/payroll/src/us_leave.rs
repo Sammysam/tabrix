@@ -297,7 +297,7 @@ impl Plan {
     }
 }
 
-/// The 2026 social security wage base, the limit several programs use.
+/// The 2026 social security wage base, the limit several programs use (2026 programs only, D85).
 const SS_BASE: i64 = 18_450_000;
 
 /// The plan for one program, given the company's headcount in the state (None = not given,
@@ -362,8 +362,25 @@ pub fn plan(p: &Program, employees: Option<i64>, o: &Options) -> Option<Plan> {
 }
 
 /// The programs in force in `state` on `date` (YYYY-MM-DD).
+///
+/// D85: a program's figures cover pay dates from its `from` date to the end of that calendar year,
+/// never a later year (rates and wage limits are set every year).
 pub fn programs_in(state: &str, date: &str) -> Vec<&'static Program> {
-    PROGRAMS.iter().filter(|p| p.state == state && p.from <= date).collect()
+    let year = date.get(..4);
+    PROGRAMS.iter().filter(|p| p.state == state && p.from <= date && p.from.get(..4) == year).collect()
+}
+
+/// D85: the programs `state` has in some year but not in the year of `date` — their figures for
+/// that year aren't built in yet.
+pub fn programs_missing(state: &str, date: &str) -> Vec<&'static Program> {
+    let present: Vec<&str> = programs_in(state, date).iter().map(|p| p.id).collect();
+    let mut out: Vec<&'static Program> = Vec::new();
+    for p in PROGRAMS.iter().filter(|p| p.state == state && !present.contains(&p.id)) {
+        if !out.iter().any(|o| o.id == p.id) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// What the employee's other posted runs this year already counted for a program.
@@ -521,6 +538,18 @@ pub async fn plans_for(
     let reg = crate::us_states::registration(conn, state).await?;
     let employees = reg.as_ref().and_then(|r| r.employees);
     let options = reg.as_ref().map(|r| r.leave_options.clone()).unwrap_or_else(|| json!({}));
+    // D85: a program the state has, without figures for this year, is refused rather than skipped
+    // (skipping would withhold nothing), unless the company switched it off or the employee is exempt.
+    if let Some(p) = programs_missing(state, date)
+        .into_iter()
+        .find(|p| !exempt.iter().any(|x| x == p.id) && !Options::from_json(&options[p.id]).off)
+    {
+        let year = date.get(..4).unwrap_or(date);
+        return Err(AppError::bad_request(format!(
+            "Tabrix has no {year} figures for {} yet. Update Tabrix before running {year} payroll              (if a private plan covers it, switch it off under the state's registration).",
+            p.name
+        )));
+    }
     Ok(programs_in(state, date)
         .into_iter()
         .filter(|p| !exempt.iter().any(|x| x == p.id))
@@ -597,6 +626,16 @@ mod tests {
 
     fn usd(s: &str) -> Money {
         Money::parse_decimal(s).unwrap_or_else(|| panic!("{s}"))
+    }
+
+    #[test]
+    fn programs_never_cover_a_later_year() {
+        // D85: the 2026 figures end on 31 December 2026; 2027 lists them as missing.
+        assert!(programs_in("CA", "2026-12-31").iter().any(|p| p.id == "CA_SDI"));
+        assert!(programs_in("CA", "2027-01-08").is_empty());
+        assert!(programs_missing("CA", "2027-01-08").iter().any(|p| p.id == "CA_SDI"));
+        assert!(programs_missing("CA", "2026-06-01").is_empty());
+        assert!(programs_missing("TX", "2027-01-08").is_empty());
     }
 
     fn pay(id: &str, gross: &str, periods: i64, employees: Option<i64>, o: Options, ytd: Ytd) -> (i64, i64) {

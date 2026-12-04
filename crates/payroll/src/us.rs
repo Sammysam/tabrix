@@ -135,7 +135,7 @@ pub struct UsTables {
     single: [&'static [Bracket]; 2],
     hoh: [&'static [Bracket]; 2],
     social_security_rate: i64,
-    social_security_wage_base: i64,
+    pub(crate) social_security_wage_base: i64,
     medicare_rate: i64,
     additional_medicare_rate: i64,
     additional_medicare_threshold: i64,
@@ -226,10 +226,12 @@ const TABLES: &[UsTables] = &[UsTables {
 
 /// The tables for `year`, or a clear error when that year hasn't been added.
 pub fn tables(year: i32) -> AppResult<&'static UsTables> {
-    TABLES
-        .iter()
-        .find(|t| t.year == year)
-        .ok_or_else(|| AppError::bad_request(format!("US payroll tax tables for {year} are not set up yet")))
+    TABLES.iter().find(|t| t.year == year).ok_or_else(|| AppError::bad_request(no_tables_message(year)))
+}
+
+/// D85: the message for a pay date in a year without built-in federal tables.
+pub fn no_tables_message(year: i32) -> String {
+    format!("Tabrix has no {year} federal withholding tables yet. Update Tabrix before running {year} payroll.")
 }
 
 /// Years with tables, for the screens.

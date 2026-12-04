@@ -14,6 +14,7 @@ pub mod us_local;
 pub mod us_prior;
 pub mod us_reports;
 pub mod us_runs;
+pub mod us_safeguards;
 pub mod us_setup;
 pub mod us_state;
 pub mod us_state_formulas;

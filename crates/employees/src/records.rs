@@ -34,6 +34,9 @@ pub struct Employee {
     pub employment_type: String,
     pub epf_number: Option<String>,
     pub national_id: Option<String>,
+    /// D87: the employee's country (ISO 3166-1 alpha-2) and the kind of number in `national_id`.
+    pub country: Option<String>,
+    pub id_type: Option<String>,
     pub resigned_date: Option<String>,
     pub bank_name: Option<String>,
     pub bank_branch: Option<String>,
@@ -56,7 +59,7 @@ pub struct Profile {
 }
 
 const COLUMNS: &str = r#""id","employeeId","name","jobTitle","department","email","phone","joinDate","status","notes",
-"employmentType","epfNumber","nationalId","resignedDate","bankName","bankBranch","bankAccountNo","staffLoanBalance",
+"employmentType","epfNumber","nationalId","country","idType","resignedDate","bankName","bankBranch","bankAccountNo","staffLoanBalance",
 "photoKey","photoMime","userId","createdAt","updatedAt""#;
 
 fn from_row(r: &SqliteRow) -> AppResult<Employee> {
@@ -74,6 +77,8 @@ fn from_row(r: &SqliteRow) -> AppResult<Employee> {
         employment_type: r.try_get("employmentType")?,
         epf_number: r.try_get("epfNumber")?,
         national_id: r.try_get("nationalId")?,
+        country: r.try_get("country")?,
+        id_type: r.try_get("idType")?,
         resigned_date: r.try_get("resignedDate")?,
         bank_name: r.try_get("bankName")?,
         bank_branch: r.try_get("bankBranch")?,
@@ -147,6 +152,8 @@ pub struct EmployeeFields {
     pub employment_type: Option<String>,
     pub epf_number: Option<Option<String>>,
     pub national_id: Option<Option<String>>,
+    pub country: Option<Option<String>>,
+    pub id_type: Option<Option<String>>,
     pub resigned_date: Option<Option<String>>,
     pub user_id: Option<Option<String>>,
 }
@@ -179,6 +186,22 @@ async fn assert_user_exists(conn: &mut SqliteConnection, user_id: Option<&str>) 
     found.map(|_| ()).ok_or_else(|| AppError::NotFound(format!("User {id} not found")))
 }
 
+/// D87: the identification type must be one the employee's country uses. Checked on the merged
+/// record, so a PATCH that only changes the country is refused while the old type does not fit it.
+/// A number without a type is still allowed (records made before D87).
+fn check_identification(e: &Employee) -> AppResult<()> {
+    let Some(t) = e.id_type.as_deref() else { return Ok(()) };
+    let country = e.country.as_deref().unwrap_or("");
+    if crate::idtypes::allowed(country).contains(&t) {
+        return Ok(());
+    }
+    Err(AppError::bad_request(if country.is_empty() {
+        format!("idType {t} needs a country")
+    } else {
+        format!("idType {t} is not available for country {country}")
+    }))
+}
+
 fn apply(e: &mut Employee, f: EmployeeFields) {
     // Null for a NOT NULL column never reaches here (validation drops it); the reference failed
     // with a database error.
@@ -203,6 +226,8 @@ fn apply(e: &mut Employee, f: EmployeeFields) {
         (&mut e.notes, f.notes),
         (&mut e.epf_number, f.epf_number),
         (&mut e.national_id, f.national_id),
+        (&mut e.country, f.country),
+        (&mut e.id_type, f.id_type),
         (&mut e.resigned_date, f.resigned_date),
         (&mut e.user_id, f.user_id),
     ] {
@@ -217,7 +242,7 @@ async fn write(conn: &mut SqliteConnection, e: &Employee, updated_at: &str) -> A
         r#"UPDATE "employees" SET "employeeId"=?1,"name"=?2,"jobTitle"=?3,"department"=?4,"email"=?5,"phone"=?6,
            "joinDate"=?7,"status"=?8,"notes"=?9,"employmentType"=?10,"epfNumber"=?11,"nationalId"=?12,
            "resignedDate"=?13,"bankName"=?14,"bankBranch"=?15,"bankAccountNo"=?16,"staffLoanBalance"=?17,
-           "photoKey"=?18,"photoMime"=?19,"userId"=?20,"updatedAt"=?21 WHERE "id"=?22"#,
+           "photoKey"=?18,"photoMime"=?19,"userId"=?20,"updatedAt"=?21,"country"=?23,"idType"=?24 WHERE "id"=?22"#,
     )
     .bind(&e.employee_id)
     .bind(&e.name)
@@ -241,6 +266,8 @@ async fn write(conn: &mut SqliteConnection, e: &Employee, updated_at: &str) -> A
     .bind(&e.user_id)
     .bind(updated_at)
     .bind(&e.id)
+    .bind(&e.country)
+    .bind(&e.id_type)
     .execute(conn)
     .await?;
     Ok(())
@@ -280,6 +307,8 @@ pub async fn create(db: &Db, f: EmployeeFields) -> AppResult<Employee> {
         employment_type: "PERMANENT".into(),
         epf_number: None,
         national_id: None,
+        country: None,
+        id_type: None,
         resigned_date: None,
         bank_name: None,
         bank_branch: None,
@@ -292,6 +321,7 @@ pub async fn create(db: &Db, f: EmployeeFields) -> AppResult<Employee> {
         updated_at: now.clone(),
     };
     apply(&mut e, f);
+    check_identification(&e)?;
     sqlx::query(
         r#"INSERT INTO "employees" ("id","employeeId","name","createdAt","updatedAt") VALUES (?1,?2,?3,?4,?4)"#,
     )
@@ -320,6 +350,7 @@ pub async fn update(db: &Db, id: &str, f: EmployeeFields) -> AppResult<Employee>
     }
     let mut next = current.clone();
     apply(&mut next, f);
+    check_identification(&next)?;
     let saved = save_if_changed(&mut tx, &current, &next).await?;
     tx.commit().await?;
     Ok(saved)

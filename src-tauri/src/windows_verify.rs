@@ -1,7 +1,7 @@
-//! D49 layer 3: confirms that the person at the main PC is the Windows user running TallyCheck,
+//! D49 layer 3: confirms that the person at the main PC is the Windows user running Tabrix,
 //! for "Forgot password? → Reset using Windows sign-in". Windows Hello (PIN, fingerprint, face)
 //! when it is set up; otherwise Windows' own password window, checked with `LogonUserW` and
-//! accepted only for the same account (SID) that runs TallyCheck. The password typed there is
+//! accepted only for the same account (SID) that runs Tabrix. The password typed there is
 //! never kept or logged: it is wiped from memory right after the check.
 
 use api_server::local_verify::{Verification, VerifyFuture, WindowsVerifier};
@@ -66,7 +66,7 @@ mod imp {
             return Ok(None);
         }
         let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()?;
-        // SAFETY: `hwnd` is TallyCheck's own main window (or null); the message outlives the call.
+        // SAFETY: `hwnd` is Tabrix's own main window (or null); the message outlives the call.
         let op: IAsyncOperation<UserConsentVerificationResult> =
             unsafe { interop.RequestVerificationForWindowAsync(HWND(hwnd as *mut c_void), &HSTRING::from(message))? };
         Ok(match op.join()? {
@@ -87,7 +87,7 @@ mod imp {
 
     /// Windows' own sign-in window for the current user, then `LogonUserW` with what was typed.
     fn password(hwnd: isize, message: &str) -> Verification {
-        let caption = HSTRING::from("TallyCheck");
+        let caption = HSTRING::from("Tabrix");
         let text = HSTRING::from(format!("{message}\n\nEnter your Windows password."));
         let info = CREDUI_INFOW {
             cbSize: std::mem::size_of::<CREDUI_INFOW>() as u32,
@@ -207,7 +207,7 @@ mod imp {
         }
     }
 
-    /// Whether `token` belongs to the Windows account that runs TallyCheck.
+    /// Whether `token` belongs to the Windows account that runs Tabrix.
     fn same_account(token: HANDLE) -> bool {
         let mut own = HANDLE::default();
         // SAFETY: opens this process's own token for reading and closes it again.

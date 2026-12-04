@@ -1,0 +1,34 @@
+[package]
+name = "assistant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The local AI assistant: a small language model run on this PC's processor, offline."
+
+[dependencies]
+# Pure Rust model runner from Hugging Face (MIT OR Apache-2.0); no C++ toolchain, no DLLs.
+candle-core = "0.11"
+candle-transformers = "0.11"
+# Layers used by the Phi-4-mini loader (phi3.rs); already in the tree through candle-transformers.
+candle-nn = "0.11"
+# The model's tokenizer (Apache-2.0); fancy-regex instead of the C library oniguruma.
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tracing.workspace = true
+
+# Memory and free disk for the PC check (already in the tree through app-core).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

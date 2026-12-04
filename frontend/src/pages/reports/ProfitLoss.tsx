@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../../api/client';
 import PageHeader from '../../components/PageHeader';
+import { toast } from '../../lib/toast';
+import SaveReportButton from '../../components/SaveReportButton';
 import { ReportTable } from '../../components/ReportTable';
 import { sectionRows, type AccountLine } from '../../lib/reportRows';
 import { previousPeriod, samePeriodLastYear } from '../../lib/periods';
@@ -25,19 +28,21 @@ export default function ProfitLoss() {
   const [before, setBefore] = useState<ProfitLossData | null>(null);
   const today = todayIso();
   const yearStart = fiscalYearStart();
-  const [dateFrom, setDateFrom] = useState(yearStart);
-  const [dateTo, setDateTo] = useState(today);
+  // D86: ?from=YYYY-MM-DD&to=YYYY-MM-DD (the AI assistant's card buttons) opens those dates.
+  const [params] = useSearchParams();
+  const isDate = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const [dateFrom, setDateFrom] = useState(isDate(params.get('from')) ?? yearStart);
+  const [dateTo, setDateTo] = useState(isDate(params.get('to')) ?? today);
   const [compareWith, setCompareWith] = useState<CompareWith>('');
   // The dates the figures on screen were run for; account links drill into the same range.
-  const [ran, setRan] = useState<Range>({ dateFrom: yearStart, dateTo: today });
+  const [ran, setRan] = useState<Range>({ dateFrom, dateTo });
   const [ranBefore, setRanBefore] = useState<Range | null>(null);
   // N7: as on the balance sheet and trial balance, accounts with nothing on them only on request.
   const [showZero, setShowZero] = useState(false);
 
-  const load = () => {
-    const range = { dateFrom, dateTo };
-    const other = compareWith === 'previous' ? previousPeriod(dateFrom, dateTo)
-      : compareWith === 'lastYear' ? samePeriodLastYear(dateFrom, dateTo) : null;
+  const load = (range: Range = { dateFrom, dateTo }) => {
+    const other = compareWith === 'previous' ? previousPeriod(range.dateFrom, range.dateTo)
+      : compareWith === 'lastYear' ? samePeriodLastYear(range.dateFrom, range.dateTo) : null;
     return Promise.all([
       api.get('/reports/profit-loss', { params: range }),
       other ? api.get('/reports/profit-loss', { params: other }) : Promise.resolve(null),
@@ -49,6 +54,18 @@ export default function ProfitLoss() {
     });
   };
   useEffect(() => { load(); }, []);
+  // Another assistant button clicked while this report is open: show its dates too.
+  const linkFrom = isDate(params.get('from'));
+  const linkTo = isDate(params.get('to'));
+  useEffect(() => {
+    if (!linkFrom || !linkTo || (linkFrom === ran.dateFrom && linkTo === ran.dateTo)) return;
+    // The address changed (a link clicked while this report is open): follow it.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDateFrom(linkFrom);
+    setDateTo(linkTo);
+    load({ dateFrom: linkFrom, dateTo: linkTo });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkFrom, linkTo]);
 
   const head = (r: Range) => `${fmtDate(r.dateFrom)} – ${fmtDate(r.dateTo)}`;
   const compareHeader = before && ranBefore ? head(ranBefore) : undefined;
@@ -75,12 +92,13 @@ export default function ProfitLoss() {
               <option value="previous">Compare: previous period</option>
               <option value="lastYear">Compare: same period last year</option>
             </select>
-            <button onClick={load} className="btn btn-primary">Run</button>
+            <button onClick={() => load().then(() => toast(`Profit & Loss updated: ${fmtDate(dateFrom)} – ${fmtDate(dateTo)}`))} className="btn btn-primary">Run</button>
+            <SaveReportButton path={`/reports/profit-loss?from=${ran.dateFrom}&to=${ran.dateTo}`} />
           </div>
         }
       />
       {data && (
-        <div className={`${compareHeader ? 'max-w-5xl' : 'max-w-3xl'} space-y-3`}>
+        <div className={`${compareHeader ? 'max-w-5xl' : 'max-w-4xl'} space-y-3`}>
           <ReportTable title="Revenue" amountHeader={compareHeader ? head(ran) : 'Amount'} compareHeader={compareHeader}
             rows={sectionRows('Revenue', keep(data.revenue), data.totalRevenue, ran, cmp(before?.revenue, before?.totalRevenue))} />
           <ReportTable title="Cost of Goods Sold" amountHeader={compareHeader ? head(ran) : 'Amount'} compareHeader={compareHeader}
@@ -94,7 +112,7 @@ export default function ProfitLoss() {
             compareHeader={compareHeader}
             rows={[
               { key: 'gross', label: 'Gross Profit', amount: Number(data.grossProfit), compare: before ? Number(before.grossProfit) : undefined, total: true },
-              { key: 'net', label: 'Net Income', amount: Number(data.netIncome), compare: before ? Number(before.netIncome) : undefined, total: true },
+              { key: 'net', label: 'Net Income', amount: Number(data.netIncome), compare: before ? Number(before.netIncome) : undefined, total: true, grand: true },
             ]}
           />
         </div>

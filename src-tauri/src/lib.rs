@@ -79,8 +79,8 @@ fn startup_error_box(message: &str) {
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
         let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let text = wide(&format!("TallyCheck could not start.\n\n{message}"));
-        let title = wide("TallyCheck");
+        let text = wide(&format!("Tabrix could not start.\n\n{message}"));
+        let title = wide("Tabrix");
         // SAFETY: both buffers are NUL-terminated UTF-16 and outlive the call; no owner window.
         unsafe {
             MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR);
@@ -95,7 +95,7 @@ fn startup_error_box(message: &str) {
                 "-e",
                 "on run argv",
                 "-e",
-                "display alert \"TallyCheck could not start.\" message (item 1 of argv) as critical",
+                "display alert \"Tabrix could not start.\" message (item 1 of argv) as critical",
                 "-e",
                 "end run",
                 message,
@@ -146,7 +146,7 @@ pub fn run() {
                     }
                     allowed
                 })
-                .title("TallyCheck")
+                .title("Tabrix")
                 .inner_size(1366.0, 860.0)
                 .min_inner_size(1024.0, 700.0)
                 .build()?;
@@ -157,7 +157,7 @@ pub fn run() {
     let app = match app {
         Ok(app) => app,
         Err(e) => {
-            eprintln!("TallyCheck could not start: {e}");
+            eprintln!("Tabrix could not start: {e}");
             startup_error_box(&e.to_string());
             std::process::exit(1);
         }
@@ -184,7 +184,7 @@ mod tests {
         assert!(!ok("http://127.0.0.1:47801/"));
         assert!(!ok("http://localhost:47800/"));
         assert!(!ok("https://127.0.0.1:47800/"));
-        assert!(!ok("https://github.com/Sammysam/tallycheck"));
+        assert!(!ok("https://github.com/Sammysam/tabrix"));
         assert!(!ok("blob:https://example.com/abc"));
         assert!(!ok("file:///C:/Windows/win.ini"));
         assert!(!ok("javascript:alert(1)"));

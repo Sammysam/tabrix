@@ -54,7 +54,7 @@ export default function StatusBar({ location, user, role, offerTwoFactor, onTwoF
           type="button"
           onClick={onUpdate}
           className="desk-status-cell desk-status-btn"
-          title="A newer version of TallyCheck is published"
+          title="A newer version of Tabrix is published"
         >
           <Download size={12} />
           Update to {updateVersion}

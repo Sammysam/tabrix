@@ -15,6 +15,7 @@ import {
   Printer,
   Receipt,
   RefreshCw,
+  Sparkles,
   Truck,
   UserRound,
   Users,
@@ -25,10 +26,16 @@ import Toolbar, { type ToolbarButton } from './desktop/Toolbar';
 import StatusBar from './desktop/StatusBar';
 import Dialog from './desktop/Dialog';
 import UpdateDialog from './desktop/UpdateDialog';
+import AssistantPanel from './desktop/AssistantPanel';
+import AiSetupDialog from './desktop/AiSetupDialog';
+import type { AssistantStatus } from '../lib/assistant';
 import { useAvailableUpdate } from '../lib/updates';
 import { WHATS_NEW, whatsNewPending, whatsNewSeen } from '../lib/whatsNew';
 import { hasCommand, isUnsaved, runCommand, setUnsaved, subscribeCommands } from '../lib/commands';
 import { exportScreen } from '../lib/exportCsv';
+import { exportExcel } from '../lib/exportXlsx';
+import { exportPdf } from '../lib/exportPdf';
+import { toast } from '../lib/toast';
 import { companyIsSetUp, region, SETUP_LATER, regionFromSettings, setRegion, subscribeRegion } from '../lib/region';
 import api from '../api/client';
 import ToastHost from './ToastHost';
@@ -46,9 +53,10 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Close the open form'],
   ['Ctrl+F', 'Find (jump to the search box)'],
   ['Ctrl+P', 'Print this screen'],
-  ['Ctrl+E', 'Export the tables on this screen to Excel (CSV)'],
+  ['Ctrl+E', 'Export the tables on this screen to Excel'],
   ['F5', 'Refresh this screen'],
   ['Ctrl+B', 'Show or hide the navigation pane'],
+  ['Ctrl+K', 'Ask the AI assistant'],
   ['Alt+Left / Alt+Right', 'Back / forward'],
   ['Alt+letter', 'Open a menu (Alt+F opens File)'],
   ['F1', 'This list'],
@@ -73,6 +81,17 @@ export default function Layout({ children }: { children: ReactNode }) {
       return true;
     }
   });
+  // D86: the chat pane on the right.
+  const [assistantOpen, setAssistantOpen] = useState(() => {
+    try {
+      return localStorage.getItem('assistantPane') === 'shown';
+    } catch {
+      return false;
+    }
+  });
+  // D86: whether the assistant is on, installed and suits this PC; and its setup window.
+  const [ai, setAi] = useState<AssistantStatus | null>(null);
+  const [aiDialog, setAiDialog] = useState<'intro' | 'install' | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [dialog, setDialog] = useState<'shortcuts' | 'about' | 'discard' | 'nothing-to-export' | 'update' | 'whats-new' | null>(
     // D78: the first start after an update says what changed (once per version on this PC).
@@ -84,7 +103,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const canClose = useSyncExternalStore(subscribeCommands, () => hasCommand('close'));
 
   const isAdmin = user?.role === 'Admin';
-  // D45: an Administrator is told when a newer TallyCheck is published.
+  // D45: an Administrator is told when a newer Tabrix is published.
   const [update] = useAvailableUpdate(isAdmin);
 
   // D25: the company's details and currency, loaded once; every screen formats with them.
@@ -137,13 +156,21 @@ export default function Layout({ children }: { children: ReactNode }) {
     box?.select();
   }, []);
 
-  // D23: every table on the screen into one CSV file named after the screen.
-  const exportTables = useCallback(() => {
+  // D23 / D88: every table on the screen into one Excel workbook (or CSV) named after the screen.
+  const exportAs = useCallback((kind: 'xlsx' | 'csv' | 'pdf') => {
     const main = document.querySelector<HTMLElement>('main.desk-main');
     // Named after the screen's own heading ("Customer Statement", "Profit & Loss", …).
     const title = main?.querySelector('h1')?.textContent?.trim() || pageTrail(window.location.pathname)[1] || 'Export';
-    if (!main || !exportScreen(main, title)) setDialog('nothing-to-export');
+    // The heading's own line below it holds the period ("Oct 1, 2026 – Oct 31, 2026 · click an account…").
+    const subtitle = (main?.querySelector('h1')?.nextElementSibling?.textContent ?? '').split(' · ')[0].trim();
+    const saved = !main ? null
+      : kind === 'xlsx' ? exportExcel(main, title, subtitle)
+        : kind === 'pdf' ? exportPdf(main, title, subtitle)
+          : exportScreen(main, title);
+    if (saved) toast(`Saved "${saved}" to your Downloads folder`);
+    else setDialog('nothing-to-export');
   }, []);
+  const exportTables = useCallback(() => exportAs('xlsx'), [exportAs]);
 
   const refresh = useCallback(() => {
     setUnsaved(false);
@@ -160,6 +187,36 @@ export default function Layout({ children }: { children: ReactNode }) {
       return !open;
     });
   }, []);
+
+  const setPane = useCallback((open: boolean) => {
+    setAssistantOpen(open);
+    try {
+      localStorage.setItem('assistantPane', open ? 'shown' : 'hidden');
+    } catch {
+      /* the pane state is only a convenience */
+    }
+  }, []);
+
+  /** Ask AI: opens the chat, or first the setup window when the model is not there yet. */
+  const askAi = useCallback(() => {
+    if (assistantOpen) return setPane(false);
+    if (ai?.enabled === false) return;
+    // Only a PC without the model is asked first; with the model there, Ask AI just opens.
+    if (ai && (!ai.installed || ai.download)) return setAiDialog('install');
+    setPane(true);
+  }, [assistantOpen, ai, setPane]);
+
+  const closeAiDialog = () => {
+    // "Later" on the introduction: asked again at the next sign-in (and when Ask AI is clicked).
+    if (aiDialog === 'intro' && ai?.enabled == null) {
+      try {
+        sessionStorage.setItem('aiIntroLater', '1');
+      } catch {
+        /* only a convenience */
+      }
+    }
+    setAiDialog(null);
+  };
 
   const signOut = () => {
     logout();
@@ -213,6 +270,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       if (plain && k === 'e') return act(exportTables);
       if (plain && k === 'f') return act(find);
       if (plain && k === 'b') return act(togglePane);
+      if (plain && k === 'k') return act(askAi);
       if (e.key === 'F1') return act(() => setDialog('shortcuts'));
       if (e.key === 'F3' || e.key === 'F7') return e.preventDefault();
       if (e.altKey && e.key === 'ArrowLeft') return act(() => navigate(-1));
@@ -237,7 +295,28 @@ export default function Layout({ children }: { children: ReactNode }) {
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('contextmenu', onContext);
     };
-  }, [refresh, newRecord, save, find, togglePane, closeForm, exportTables, navigate]);
+  }, [refresh, newRecord, save, find, togglePane, askAi, closeForm, exportTables, navigate]);
+
+  // D86: read the assistant's state once the app is ready.
+  useEffect(() => {
+    if (!regionReady) return;
+    api.get<AssistantStatus>('/assistant').then((r) => setAi(r.data)).catch(() => {});
+  }, [regionReady]);
+
+  // After installing: introduce the assistant to an Administrator on the main PC, once — only on a
+  // new installation that does not have the model yet.
+  useEffect(() => {
+    if (!ai || ai.enabled !== null || ai.installed || !ai.canManage || aiDialog || pathname === '/company-setup') return;
+    let later = false;
+    try {
+      later = !!sessionStorage.getItem('aiIntroLater');
+    } catch {
+      /* only a convenience */
+    }
+    // Shown once after the app reads the assistant's state from the server.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!later) setAiDialog('intro');
+  }, [ai, aiDialog, pathname]);
 
   // ── Menus ──────────────────────────────────────────────────────────────
   const go = (to: string) => () => navigate(to);
@@ -257,7 +336,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     { label: 'Close form', shortcut: 'Esc', onSelect: closeForm, disabled: !canClose },
     'separator',
     { label: 'Print…', shortcut: 'Ctrl+P', onSelect: () => window.print() },
-    { label: 'Export to Excel (CSV)…', shortcut: 'Ctrl+E', onSelect: exportTables },
+    { label: 'Export to Excel…', shortcut: 'Ctrl+E', onSelect: exportTables },
+    { label: 'Save as PDF…', onSelect: () => exportAs('pdf') },
+    { label: 'Export as CSV…', onSelect: () => exportAs('csv') },
     // N5: only roles that can import something see Import from File (opening balances need ledger:post).
     ...(['banking', 'invoices', 'customers', 'vendors', 'ledger:post'].some((p) => hasPermission(p))
       ? [{ label: 'Import from file…', onSelect: go('/import') }]
@@ -280,6 +361,9 @@ export default function Layout({ children }: { children: ReactNode }) {
     { label: 'Refresh', shortcut: 'F5', onSelect: refresh },
     'separator',
     { label: paneOpen ? 'Hide navigation pane' : 'Show navigation pane', shortcut: 'Ctrl+B', onSelect: togglePane },
+    ...(ai?.enabled === false
+      ? []
+      : [{ label: assistantOpen ? 'Hide AI assistant' : 'Show AI assistant', shortcut: 'Ctrl+K', onSelect: askAi }]),
     { label: 'Reload window', shortcut: 'Ctrl+Shift+R', onSelect: () => window.location.reload() },
   ];
 
@@ -304,7 +388,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         'separator',
         ...(isAdmin ? [{ label: 'Check for updates…', onSelect: () => setDialog('update') }] : []),
         { label: "What's new", onSelect: () => setDialog('whats-new') },
-        { label: 'About TallyCheck', onSelect: () => setDialog('about') },
+        { label: 'About Tabrix', onSelect: () => setDialog('about') },
       ],
     },
   ];
@@ -329,6 +413,10 @@ export default function Layout({ children }: { children: ReactNode }) {
     { label: 'Refresh', title: 'Refresh (F5)', icon: RefreshCw, onClick: refresh },
     { label: 'Print', title: keyLabel('Print (Ctrl+P)'), icon: Printer, onClick: () => window.print() },
     { label: 'Export', title: keyLabel('Export the tables on this screen to Excel (Ctrl+E)'), icon: FileSpreadsheet, onClick: exportTables },
+    { label: 'PDF', title: 'Save the report on this screen as a PDF', icon: FileText, onClick: () => exportAs('pdf') },
+    ...(ai?.enabled === false
+      ? []
+      : [null, { label: 'Ask AI', title: keyLabel('Ask the AI assistant (Ctrl+K)'), icon: Sparkles, onClick: askAi }]),
   ];
   // No divider twice in a row when a whole group is hidden by permissions.
   const tools = toolbar.filter((b, i, all) => b !== null || (i > 0 && all[i - 1] !== null));
@@ -349,6 +437,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <main ref={mainRef} className="desk-main" key={refreshKey}>
           {children}
         </main>
+        {assistantOpen && ai?.enabled !== false && <AssistantPanel onClose={() => setPane(false)} />}
       </div>
 
       <StatusBar
@@ -366,7 +455,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       {dialog === 'whats-new' && (
         <Dialog
-          title={`What's new in TallyCheck ${__APP_VERSION__}`}
+          title={`What's new in Tabrix ${__APP_VERSION__}`}
           onClose={() => { whatsNewSeen(); closeDialog(); }}
           width={500}
           buttons={<button type="button" className="btn btn-primary" onClick={() => { whatsNewSeen(); closeDialog(); }}>OK</button>}
@@ -376,9 +465,21 @@ export default function Layout({ children }: { children: ReactNode }) {
               {WHATS_NEW[__APP_VERSION__].map((line) => <li key={line}>{line}</li>)}
             </ul>
           ) : (
-            <p className="text-sm text-gray-700">You have TallyCheck {__APP_VERSION__}. The full list of changes is in the release notes on the TallyCheck GitHub page (Help → About has the link).</p>
+            <p className="text-sm text-gray-700">You have Tabrix {__APP_VERSION__}. The full list of changes is in the release notes on the Tabrix GitHub page (Help → About has the link).</p>
           )}
         </Dialog>
+      )}
+      {aiDialog && ai && (
+        <AiSetupDialog
+          mode={aiDialog}
+          initial={ai}
+          onClose={closeAiDialog}
+          onChanged={setAi}
+          onReady={() => {
+            setAiDialog(null);
+            setPane(true);
+          }}
+        />
       )}
 
       {dialog === 'shortcuts' && (
@@ -403,14 +504,14 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       {dialog === 'about' && (
         <Dialog
-          title="About TallyCheck"
+          title="About Tabrix"
           onClose={closeDialog}
           buttons={<button type="button" className="btn btn-primary" onClick={closeDialog}>OK</button>}
         >
           <div className="flex items-center gap-4">
             <img src="/favicon-96x96.png" alt="" className="w-12 h-12" />
             <div className="text-sm">
-              <p className="font-semibold text-gray-900">TallyCheck</p>
+              <p className="font-semibold text-gray-900">Tabrix</p>
               <p className="text-gray-600">Version {__APP_VERSION__}</p>
               <p className="text-gray-500 mt-1">Offline accounting, employees and payroll.</p>
             </div>
@@ -419,13 +520,13 @@ export default function Layout({ children }: { children: ReactNode }) {
             <p>Copyright © 2026 Cenango (Pvt) Ltd.</p>
             <p>
               Licensed under the MIT License or the Apache License 2.0, at your option. It comes with no warranty.
-              The names TallyCheck and Cenango and their logos are not covered by these licenses.
+              The names Tabrix and Cenango and their logos are not covered by these licenses.
             </p>
             <p>
               The licenses (LICENSE-MIT.txt, LICENSE-APACHE.txt), NOTICE.txt and the third-party notices are in the program
               folder. Source code:
               <br />
-              <span className="select-all">https://github.com/Sammysam/tallycheck</span>
+              <span className="select-all">https://github.com/Sammysam/tabrix</span>
             </p>
           </div>
         </Dialog>
@@ -443,7 +544,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       {dialog === 'discard' && (
         <Dialog
-          title="TallyCheck"
+          title="Tabrix"
           onClose={closeDialog}
           buttons={
             <>

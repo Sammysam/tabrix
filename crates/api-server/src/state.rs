@@ -31,6 +31,8 @@ pub struct AppState {
     pub windows_verifier: Option<Arc<dyn crate::local_verify::WindowsVerifier>>,
     /// D62: the desktop shell's folder window for backups; `None` when the server runs on its own.
     pub folder_picker: Option<Arc<dyn crate::folder_pick::FolderPicker>>,
+    /// D86: the local AI assistant, with its model under `<data>/models`.
+    pub assistant: Option<Arc<assistant::Assistant>>,
 }
 
 impl AppState {
@@ -50,10 +52,12 @@ impl AppState {
             update_channel: crate::updates::UpdateChannel::Direct,
             windows_verifier: None,
             folder_picker: None,
+            assistant: None,
         }
     }
 
     pub fn with_data_dir(mut self, dir: PathBuf) -> Self {
+        self.assistant = Some(assistant::Assistant::new(dir.join("models")));
         self.data_dir = Some(dir);
         self
     }

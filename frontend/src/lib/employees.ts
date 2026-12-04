@@ -18,7 +18,49 @@ export interface Employee {
   employmentType: EmploymentType;
   epfNumber: string | null;
   nationalId: string | null;
+  /** D87: the employee's country (ISO code, e.g. "LK") and the kind of number in nationalId. */
+  country: string | null;
+  idType: IdType | null;
   resignedDate: string | null;
+}
+
+// ─── Identification (D87; the same table as crates/employees/src/idtypes.rs) ──────────────────
+
+export type IdType =
+  | 'NIC' | 'SSN' | 'STATE_ID' | 'NATIONAL_ID' | 'PASSPORT' | 'DRIVERS_LICENSE'
+  | 'AADHAAR' | 'PAN' | 'NI_NUMBER' | 'SIN' | 'TFN' | 'NRIC';
+
+export const ID_TYPE_LABEL: Record<IdType, string> = {
+  NIC: 'National Identity Card (NIC)',
+  SSN: 'Social Security number (SSN)',
+  STATE_ID: 'State ID',
+  NATIONAL_ID: 'National ID',
+  PASSPORT: 'Passport',
+  DRIVERS_LICENSE: "Driver's licence",
+  AADHAAR: 'Aadhaar',
+  PAN: 'PAN',
+  NI_NUMBER: 'National Insurance number',
+  SIN: 'Social Insurance number (SIN)',
+  TFN: 'Tax File Number (TFN)',
+  NRIC: 'NRIC / FIN',
+};
+
+export const DEFAULT_ID_TYPES: IdType[] = ['NATIONAL_ID', 'PASSPORT', 'DRIVERS_LICENSE'];
+
+/** To add a country, add it here and in idtypes.rs, nowhere else. */
+export const ID_TYPES_BY_COUNTRY: Record<string, IdType[]> = {
+  LK: ['NIC', 'DRIVERS_LICENSE', 'PASSPORT'],
+  US: ['SSN', 'STATE_ID', 'PASSPORT', 'DRIVERS_LICENSE'],
+  IN: ['AADHAAR', 'PAN', 'PASSPORT', 'DRIVERS_LICENSE'],
+  GB: ['NI_NUMBER', 'PASSPORT', 'DRIVERS_LICENSE'],
+  CA: ['SIN', 'PASSPORT', 'DRIVERS_LICENSE'],
+  AU: ['TFN', 'PASSPORT', 'DRIVERS_LICENSE'],
+  SG: ['NRIC', 'PASSPORT', 'DRIVERS_LICENSE'],
+};
+
+/** The identification types a country uses; the general list for any other country or none. */
+export function idTypesFor(country: string | null | undefined): IdType[] {
+  return (country && ID_TYPES_BY_COUNTRY[country]) || DEFAULT_ID_TYPES;
 }
 
 export const EMPLOYMENT_TYPE_LABEL: Record<EmploymentType, string> = {
@@ -159,6 +201,8 @@ export const emptyEmployeeForm = {
   employmentType: 'PERMANENT' as EmploymentType,
   epfNumber: '',
   nationalId: '',
+  country: '',
+  idType: '' as IdType | '',
   resignedDate: '',
 };
 
@@ -178,6 +222,8 @@ export function toEmployeeForm(e: Employee): EmployeeForm {
     employmentType: e.employmentType ?? 'PERMANENT',
     epfNumber: e.epfNumber ?? '',
     nationalId: e.nationalId ?? '',
+    country: e.country ?? '',
+    idType: e.idType ?? '',
     resignedDate: e.resignedDate ?? '',
   };
 }
@@ -197,6 +243,8 @@ export function toEmployeeBody(form: EmployeeForm) {
     employmentType: form.employmentType,
     epfNumber: form.epfNumber.trim() || null,
     nationalId: form.nationalId.trim() || null,
+    country: form.country || null,
+    idType: form.idType || null,
     resignedDate: form.resignedDate || null,
   };
 }

@@ -183,7 +183,7 @@ export default function BackupPanel() {
         <Note id="bk-msg" msg={bkMsg} />
       </Card>
 
-      <Card id="daily-card" title="Automatic backup" help="While TallyCheck is open it makes a full backup into this folder (subfolder “scheduled”) whenever the last one is older than the days you choose, and keeps the newest copies. If the PC was off, the backup is made soon after TallyCheck opens.">
+      <Card id="daily-card" title="Automatic backup" help="While Tabrix is open it makes a full backup into this folder (subfolder “scheduled”) whenever the last one is older than the days you choose, and keeps the newest copies. If the PC was off, the backup is made soon after Tabrix opens.">
         <label className="flex items-center gap-3 text-sm cursor-pointer select-none">
           <button type="button" role="switch" aria-checked={daily.enabled} aria-label="Automatic backups"
             onClick={() => setDaily({ ...daily, enabled: !daily.enabled })}
@@ -224,7 +224,7 @@ export default function BackupPanel() {
           onClick={() => act('dl', setDlMsg, 'Saving…', async () => {
             await api.put('/system/backup/settings', { enabled: daily.enabled, folder: daily.folder, keep: daily.keep, everyDays: daily.everyDays });
             return daily.enabled
-              ? `Saved. TallyCheck backs up every ${daily.everyDays === 1 ? 'day' : `${daily.everyDays} days`} while it is open.`
+              ? `Saved. Tabrix backs up every ${daily.everyDays === 1 ? 'day' : `${daily.everyDays} days`} while it is open.`
               : 'Saved. Automatic backups are off.';
           })}>Save automatic backup settings</button>
         <Note id="dl-msg" msg={dlMsg} />

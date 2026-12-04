@@ -847,7 +847,7 @@ async fn write_line(conn: &mut SqliteConnection, l: &Line) -> AppResult<()> {
 }
 
 /// Wages on the employee's other posted / paid runs paid in `year`, plus (D83) payroll paid
-/// before TallyCheck that year. Unemployment wages count only from runs whose unemployment went
+/// before Tabrix that year. Unemployment wages count only from runs whose unemployment went
 /// to the same state (`suta_state`; None = all, as before D63): each state has its own wage base.
 async fn year_to_date(
     conn: &mut SqliteConnection,
@@ -1397,6 +1397,8 @@ pub async fn create(db: &Db, n: NewRun, by: &Actor) -> AppResult<Value> {
         .and_then(|y| y.parse().ok())
         .ok_or_else(|| AppError::bad_request("payDate must be YYYY-MM-DD"))?;
     us::tables(year)?;
+    // D85: an Administrator accepts the US payroll notice for the year first.
+    crate::us_safeguards::require_notice(&mut tx, year).await?;
     let clash: Option<(String, String)> = sqlx::query_as(
         r#"SELECT "runNumber","status" FROM "us_payroll_runs" WHERE "status" <> 'VOID'
            AND "periodStart" <= ?2 AND "periodEnd" >= ?1 ORDER BY "periodStart" LIMIT 1"#,
@@ -1598,6 +1600,15 @@ pub async fn post(db: &Db, run_id: &str) -> AppResult<Value> {
     if lines.is_empty() {
         return Err(AppError::bad_request("Add at least one employee before posting"));
     }
+    // D85: the year's tables, the year's notice, and the company's confirmation of every figure
+    // Tabrix can't vouch for (unverified defaults; from 2027, the figures the company holds).
+    us::tables(run.year()?)?;
+    crate::us_safeguards::require_notice(&mut tx, run.year()?).await?;
+    let uses: Vec<crate::us_safeguards::Uses> = lines
+        .iter()
+        .map(|l| crate::us_safeguards::Uses { suta_state: l.suta_state.as_deref(), localities: &l.local_plan })
+        .collect();
+    crate::us_safeguards::require_confirmed(&mut tx, &uses, run.year()?).await?;
     // Every work state needs its rules before money moves.
     let mut missing = std::collections::BTreeSet::new();
     for l in &mut lines {

@@ -1,4 +1,4 @@
-"""Sets a new TallyCheck version everywhere at once, then commits and tags it.
+"""Sets a new Tabrix version everywhere at once, then commits and tags it.
 
     python tools/bump_version.py patch          # 1.0.0 -> 1.0.1  (fixes)
     python tools/bump_version.py minor          # 1.0.0 -> 1.1.0  (new features)
@@ -153,7 +153,7 @@ def main() -> None:
     lock["packages"][""]["version"] = new
     changes["frontend/package-lock.json"] = json.dumps(lock, indent=2, ensure_ascii=False) + "\n"
 
-    print(f"TallyCheck {old} -> {new}")
+    print(f"Tabrix {old} -> {new}")
     for rel, text in changes.items():
         changed = text != read(rel)
         print(f"  {'changed' if changed else 'same   '}  {rel}")
@@ -167,7 +167,7 @@ def main() -> None:
         return
     git("add", *changes.keys())
     git("commit", "-m", f"Release {tag}")
-    git("tag", "-a", tag, "-m", f"TallyCheck {new}")
+    git("tag", "-a", tag, "-m", f"Tabrix {new}")
     print(f"\nCommitted and tagged {tag}. To publish it:")
     print("  git push origin main --follow-tags")
     print("  git push github main --follow-tags")

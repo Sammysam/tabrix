@@ -622,6 +622,56 @@
 
   .nav-scroll::-webkit-scrollbar { width: 6px; }
   .nav-scroll::-webkit-scrollbar-thumb { background: #c8c8c8; border-radius: 3px; }
+  /* D86: the assistant's chat pane. */
+  .desk-assistant { width: 400px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; background: #fff; border-left: 1px solid #e2e2e2; }
+  .desk-assistant-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.625rem 0.5rem 0.875rem; border-bottom: 1px solid #ececec; }
+  .desk-assistant-icon { display: inline-flex; padding: 0.3rem; border-radius: 4px; color: #555; }
+  .desk-assistant-icon:hover:not(:disabled) { background: #f0f0f0; }
+  .desk-assistant-icon:disabled { opacity: 0.35; }
+  .desk-assistant-newchat { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.5rem; border-radius: 4px; font-size: 0.75rem; color: #444; border: 1px solid #ddd; }
+  .desk-assistant-newchat:hover:not(:disabled) { background: #f5f5f5; }
+  .desk-assistant-newchat:disabled { opacity: 0.4; }
+  .desk-assistant-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0.875rem; display: flex; flex-direction: column; gap: 0.625rem; }
+  .desk-assistant-note { font-size: 0.8125rem; color: #444; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 6px; padding: 0.75rem; }
+  .desk-assistant-suggest { display: block; width: 100%; text-align: left; font-size: 0.8125rem; color: #333; border: 1px solid #e5e5e5; border-radius: 6px; padding: 0.5rem 0.625rem; margin-bottom: 0.375rem; background: #fafafa; }
+  .desk-assistant-suggest:hover { background: #fff7ed; border-color: #fdba74; }
+  .desk-assistant-you { align-self: flex-end; max-width: 85%; background: #f97316; color: #fff; font-size: 0.8125rem; padding: 0.5rem 0.75rem; border-radius: 12px 12px 2px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .desk-assistant-ai { align-self: flex-start; max-width: 95%; background: #f4f4f5; color: #1f2937; font-size: 0.8125rem; line-height: 1.35rem; padding: 0.5rem 0.75rem; border-radius: 12px 12px 12px 2px; overflow-wrap: anywhere; }
+  .desk-assistant-ai p + p, .desk-assistant-ai p + ul, .desk-assistant-ai p + ol, .desk-assistant-ai ul + p, .desk-assistant-ai ol + p { margin-top: 0.375rem; }
+  .desk-assistant-ai ul { list-style: disc; padding-left: 1.125rem; }
+  .desk-assistant-ai ol { list-style: decimal; padding-left: 1.25rem; }
+  .desk-assistant-foot { display: flex; gap: 0.375rem; align-items: flex-end; padding: 0.625rem 0.625rem 0.25rem; border-top: 1px solid #ececec; }
+  .desk-assistant-foot textarea { flex: 1; resize: none; font-size: 0.8125rem; border: 1px solid #d4d4d4; border-radius: 6px; padding: 0.4rem 0.5rem; }
+  .desk-assistant-send { display: inline-flex; align-items: center; justify-content: center; width: 2.125rem; height: 2.125rem; border-radius: 6px; background: #f97316; color: #fff; }
+  .desk-assistant-send:disabled { background: #fdba74; }
+  .desk-assistant-fine { font-size: 0.6875rem; color: #888; padding: 0 0.75rem 0.5rem; }
+  .desk-assistant-warn { margin-top: 0.375rem; font-size: 0.75rem; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; padding: 0.25rem 0.5rem; }
+  .desk-assistant-card { margin-top: 0.5rem; background: #fff; border: 1px solid #e5e5e5; border-radius: 6px; padding: 0.5rem; font-size: 0.75rem; }
+  .desk-assistant-card-title { font-weight: 600; color: #374151; margin-bottom: 0.25rem; }
+  .desk-assistant-card table { width: 100%; border-collapse: collapse; }
+  .desk-assistant-card th { text-align: left; font-weight: 500; color: #6b7280; border-bottom: 1px solid #eee; padding: 0.125rem 0.25rem; white-space: nowrap; }
+  .desk-assistant-card table { table-layout: auto; }
+  .desk-assistant-card td { padding: 0.125rem 0.25rem; border-bottom: 1px solid #f5f5f5; white-space: pre-wrap; overflow-wrap: normal; word-break: normal; vertical-align: top; min-width: 5.5rem; }
+  .desk-assistant-card td.num { min-width: 0; }
+  .desk-assistant-card-scroll { overflow-x: auto; }
+  .desk-assistant-card-currency { font-weight: 400; color: #6b7280; }
+  .desk-assistant-card td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .desk-assistant-card td.step { width: 1.5rem; white-space: nowrap; color: #6b7280; }
+  .desk-assistant-card-note { margin-top: 0.25rem; font-weight: 600; color: #374151; }
+  .desk-assistant-card-link { display: inline-block; margin-top: 0.25rem; color: #ea580c; }
+  .desk-assistant-card-link:hover { text-decoration: underline; }
+  .desk-assistant-card-footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.375rem; margin-top: 0.25rem; }
+  .desk-assistant-card-footer .desk-assistant-card-link { margin-top: 0; margin-right: auto; }
+  .desk-assistant-card-export { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; color: #374151; border: 1px solid #d1d5db; border-radius: 4px; padding: 0.1rem 0.5rem; background: #fff; }
+  .desk-assistant-card-export:hover { background: #f3f4f6; }
+  .desk-assistant-rate { display: flex; justify-content: flex-end; gap: 0.25rem; margin-top: 0.25rem; font-size: 0.6875rem; color: #6b7280; }
+  .desk-assistant-rate button { padding: 0.15rem; border-radius: 4px; color: #9ca3af; }
+  .desk-assistant-rate button:hover { background: #e5e7eb; color: #374151; }
+  .desk-assistant-chip { display: inline-block; font-size: 0.75rem; color: #c2410c; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 999px; padding: 0.125rem 0.625rem; }
+  .desk-assistant-chip:hover { background: #ffedd5; }
+  .desk-assistant-card-done { display: inline-block; margin-top: 0.375rem; color: #15803d; font-weight: 600; }
+  @media print { .desk-assistant { display: none; } }
+
   .desk-main::-webkit-scrollbar { width: 12px; height: 12px; }
   .desk-main::-webkit-scrollbar-thumb { background: #c2c2c2; border-radius: 6px; border: 3px solid #f9f9f9; }
   .desk-main::-webkit-scrollbar-thumb:hover { background: #a0a0a0; }
@@ -661,8 +711,52 @@
   .report-table tr.total td { font-weight: 600; background: #fafafa; border-top: 1px solid #d9d9d9; }
   .report-table td.empty { padding: 1.25rem; text-align: center; color: #6b7280; }
   .report-table tbody tr:not(.total):hover td { background: #fff7f1; }
-  .report-link { color: #0b5cad; }
-  .report-link:hover { text-decoration: underline; }
+  .report-table tr.grand td {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+    background: #fff7ed;
+    border-top: 1px solid #1b1b1b;
+    border-bottom: 3px double #1b1b1b;
+  }
+  /* One accent for links everywhere (D89 polish): the brand orange, darker for contrast. */
+  .report-link { color: #c2410c; }
+  .report-link:hover { color: #9a3412; text-decoration: underline; }
+  /* The Tabrix name: "rix" in the ribbon T's colours. */
+  .brand-gradient {
+    background-image: linear-gradient(100deg, #ff3d00 0%, #ff7a00 45%, #ffb000 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .desk-nav-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
+    padding: 0.55rem 0.85rem;
+    border-top: 1px solid #e0e0e0;
+    font-size: 1rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: #1b1b1b;
+  }
+  /* A status that can be changed in place looks like the status tags, with a small arrow. */
+  select.status-select {
+    width: auto;
+    height: 1.5rem;
+    padding: 0 1.5rem 0 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    border-radius: 0.375rem;
+    background-position: right 0.3rem center;
+    background-size: 0.9rem;
+    cursor: pointer;
+  }
+  select.status-select.is-draft { background-color: #f3f4f6; color: #374151; border-color: #d1d5db; }
+  select.status-select.is-posted { background-color: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
   .statement-sheet {
     max-width: 60rem;
     padding: 1.75rem 2rem;

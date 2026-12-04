@@ -1,26 +1,51 @@
-# D47: builds the Microsoft Store package (MSIX) on GitHub. Run it by hand (Actions → Microsoft
-# Store package → Run workflow) or push a tag v<version>; the .msix is attached to the run as an
-# artifact. Upload it in Partner Center → TallyCheck.io → Submission → Packages.
+# D47: builds the Microsoft Store package (MSIX) on GitHub and uploads it to Partner Center as a
+# draft submission of TallyCheck.io. Submitting it for certification stays a person's job: open
+# Partner Center → TallyCheck.io → the draft submission, check it and press "Submit for
+# certification" (like the Mac App Store workflow, which stops at TestFlight).
 #
-# Needs no secrets: the Store signs the package itself after certification. The identity below is
-# the app's reserved identity from Partner Center (Product management → Product identity); it is
-# not secret (every MSIX carries it) and must match Partner Center exactly.
+# Runs when a tag v<version> is pushed, or by hand (Actions → Microsoft Store package → Run
+# workflow), where "upload" can be switched off to only build the .msix. Every Store upload needs
+# a higher version than the last one, so a hand run of an unchanged version should build only.
+# The .msix is always attached to the run as an artifact.
+#
+# The Store signs the package itself after certification, so no certificate is needed. The
+# identity below is the app's reserved identity from Partner Center (Product management → Product
+# identity); it is not secret (every MSIX carries it) and must match Partner Center exactly.
+#
+# Repository secrets for the upload (Settings → Secrets and variables → Actions), never in the
+# repository — a Microsoft Entra application added in Partner Center with the Manager role
+# (docs/microsoft-store.md, "Upload from GitHub"):
+#   MSSTORE_TENANT_ID       the Entra tenant ID (directory ID)
+#   MSSTORE_CLIENT_ID       the application (client) ID
+#   MSSTORE_CLIENT_SECRET   a client secret (key) of that application
+#   MSSTORE_SELLER_ID       Partner Center seller ID (Account settings → Legal info → Developer)
 
 name: Microsoft Store package
 
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload to Partner Center as a draft submission"
+        type: boolean
+        default: true
   push:
     tags: ["v*"]
 
 permissions:
   contents: read
 
+concurrency:
+  group: microsoft-store
+  cancel-in-progress: false
+
 env:
   MSIX_IDENTITY_NAME: Cenango.TallyCheck.io
   MSIX_PUBLISHER: CN=10446E21-680A-45CC-AC6E-7844866B02E5
   MSIX_PUBLISHER_DISPLAY_NAME: Cenango
   MSIX_DISPLAY_NAME: TallyCheck.io
+  # TallyCheck.io's Store ID (Partner Center → Product identity); public, it is in the Store link.
+  MSSTORE_PRODUCT_ID: 9NT8GSP29ZS8
   PYTHONIOENCODING: utf-8
 
 jobs:
@@ -75,6 +100,41 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: TallyCheck-MicrosoftStore
-          path: target/msix/TallyCheck_*_x64.msix
+          name: Tabrix-MicrosoftStore
+          path: target/msix/Tabrix_*_x64.msix
           if-no-files-found: error
+
+      # The Microsoft Store Developer CLI (msstore). The credentials are given to it only in the
+      # upload step (the GitHub runner is discarded after the job); --noCommit leaves the
+      # submission as a draft for a person to submit.
+      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        if: github.event_name == 'push' || inputs.upload
+
+      - name: Upload to Partner Center (draft submission)
+        if: github.event_name == 'push' || inputs.upload
+        shell: pwsh
+        env:
+          MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}
+          MSSTORE_CLIENT_ID: ${{ secrets.MSSTORE_CLIENT_ID }}
+          MSSTORE_CLIENT_SECRET: ${{ secrets.MSSTORE_CLIENT_SECRET }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+        run: |
+          # Until the four secrets are set up, the run only builds: upload the .msix artifact by hand.
+          $missing = @('MSSTORE_TENANT_ID', 'MSSTORE_CLIENT_ID', 'MSSTORE_CLIENT_SECRET', 'MSSTORE_SELLER_ID') |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) {
+            Write-Host "::notice::Not uploaded: secrets not set ($($missing -join ', ')). Download the Tabrix-MicrosoftStore artifact and upload it in Partner Center (docs/microsoft-store.md)."
+            "Not uploaded (Partner Center secrets not set). Download the **Tabrix-MicrosoftStore** artifact and upload it in Partner Center → TallyCheck.io → Packages." >> $env:GITHUB_STEP_SUMMARY
+            exit 0
+          }
+          msstore reconfigure --tenantId $env:MSSTORE_TENANT_ID --sellerId $env:MSSTORE_SELLER_ID `
+            --clientId $env:MSSTORE_CLIENT_ID --clientSecret $env:MSSTORE_CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msix = (Get-ChildItem target/msix/Tabrix_*_x64.msix | Select-Object -First 1).FullName
+          Write-Host "Uploading $msix to TallyCheck.io ($env:MSSTORE_PRODUCT_ID) as a draft"
+          # The folder (not the repository root) as the project path, so the CLI uses the given
+          # package instead of trying to detect and build a project type of its own.
+          msstore publish target/msix --inputFile $msix --appId $env:MSSTORE_PRODUCT_ID --noCommit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Uploaded as a draft. Open Partner Center → TallyCheck.io → the draft submission, check it and press Submit for certification." >> $env:GITHUB_STEP_SUMMARY
+

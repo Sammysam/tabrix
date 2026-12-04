@@ -460,8 +460,17 @@ pub fn all() -> Vec<Pack> {
 }
 
 /// The built-in rule for `state` on pay date `date`, if there is one.
+///
+/// D85: a built-in rule covers pay dates from its `from` date to the end of that calendar year
+/// (or the next rule of the same year), never a later year: states publish new tables every year,
+/// so a 2026 rule is not reused for 2027. A year without a rule falls back to the company's own
+/// rule, or posting waits (`us_runs::post`).
 pub fn built_in(state: &str, date: &str) -> Option<Pack> {
-    all().into_iter().filter(|p| p.state == state && p.from <= date).max_by(|a, b| a.from.cmp(b.from))
+    let year = date.get(..4)?;
+    all()
+        .into_iter()
+        .filter(|p| p.state == state && p.from <= date && p.from.get(..4) == Some(year))
+        .max_by(|a, b| a.from.cmp(b.from))
 }
 
 #[cfg(test)]
@@ -632,6 +641,15 @@ mod tests {
         assert_eq!(tax("WV", "2000", 26, a(2)), usd("62"));
         let before = withholding(usd("2000"), 26, &rule("WV", "2026-03-31"), &a(2)).expect("tax");
         assert_eq!(before, usd("65"));
+    }
+
+    #[test]
+    fn a_built_in_rule_never_covers_a_later_year() {
+        // D85: the 2026 rules end on 31 December 2026.
+        assert!(built_in("CO", "2026-12-31").is_some());
+        assert!(built_in("CO", "2027-01-01").is_none());
+        assert!(built_in("WV", "2027-06-15").is_none());
+        assert!(built_in("CA", "2027-01-08").is_none());
     }
 
     #[test]

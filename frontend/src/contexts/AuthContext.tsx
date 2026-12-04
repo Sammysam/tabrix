@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
 import axios from 'axios';
 import api from '../api/client';
+import { clearAssistantChat } from '../lib/assistant';
 
 interface AuthUser {
   id: string;
@@ -84,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = () => {
     localStorage.removeItem('accessToken');
+    clearAssistantChat();
     setUser(null);
     setTempToken(null);
   };

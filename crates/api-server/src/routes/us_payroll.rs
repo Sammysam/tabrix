@@ -233,6 +233,37 @@ pub async fn unemployment_defaults(_a: Authorized<perm::Payroll>) -> AppResult<J
     Ok(Json(payroll::us_unemployment::catalog()))
 }
 
+/// D85: the US payroll notice, who accepted it per year, the company's confirmations and the
+/// built-in figures marked unverified.
+pub async fn safeguards(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+    Ok(Json(payroll::us_safeguards::status(&s.db).await?))
+}
+
+/// D85: `POST /payroll/us/acknowledgement/{year}` — an Administrator accepts the notice for a year.
+pub async fn acknowledge(State(s): State<AppState>, a: Authorized<perm::Payroll>, Path(year): Path<String>) -> Created {
+    if !a.user().is_admin() {
+        return Err(app_core::AppError::Forbidden("Only an administrator can accept the US payroll notice".into()));
+    }
+    let year: i32 = year.parse().map_err(|_| app_core::AppError::bad_request("year must be a number"))?;
+    let u = a.user();
+    Ok((StatusCode::CREATED, Json(payroll::us_safeguards::accept(&s.db, year, &u.id, &u.username).await?)))
+}
+
+/// D85: `POST /payroll/us/confirmations/{kind}/{code}/{year}` — the figures checked against the
+/// company's own notice (`kind` suta = a state's unemployment rate and wage base, local = a
+/// locality's rates).
+pub async fn confirm(
+    State(s): State<AppState>,
+    a: Authorized<perm::Payroll>,
+    Path((kind, code, year)): Path<(String, String, String)>,
+) -> Created {
+    let year: i32 = year.parse().map_err(|_| app_core::AppError::bad_request("year must be a number"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(payroll::us_safeguards::confirm(&s.db, &kind, &code, year, &a.user().username).await?),
+    ))
+}
+
 /// D69: the company's localities and the built-in ones it can add.
 pub async fn localities(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
     Ok(Json(payroll::us_local::overview(&s.db).await?))
@@ -325,7 +356,7 @@ pub async fn state_tax_delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// D83: `GET /payroll/us/prior?year` — payroll paid before TallyCheck in a year.
+/// D83: `GET /payroll/us/prior?year` — payroll paid before Tabrix in a year.
 pub async fn prior_list(
     State(s): State<AppState>,
     _a: Authorized<perm::Payroll>,

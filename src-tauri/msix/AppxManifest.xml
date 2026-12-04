@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  D47: TallyCheck's MSIX package for the Microsoft Store, filled in by tools/build_msix.py.
+  D47: Tabrix's MSIX package for the Microsoft Store, filled in by tools/build_msix.py.
   {{…}} values come from Partner Center (Product management → Product identity) and from the
   version in tauri.conf.json. The Store re-signs the package with a Microsoft certificate.
 
   The company's books must survive updates AND uninstalling: AppData writes of an MSIX app go to a
   private per-app copy that Windows deletes on uninstall, and the Store refused the restricted
   capability unvirtualizedResources that would have excluded the data folder. The Store build
-  (ACCOUNTING_STORE_EDITION, D55) therefore keeps the books in %USERPROFILE%\TallyCheckData,
+  (ACCOUNTING_STORE_EDITION, D55) therefore keeps the books in %USERPROFILE%\TabrixData (or an existing TallyCheckData),
   outside AppData, which MSIX does not redirect. Only runFullTrust (every desktop app) is asked for.
 -->
 <Package
@@ -37,7 +37,8 @@
   </Resources>
 
   <Applications>
-    <Application Id="TallyCheck" Executable="TallyCheck.exe" EntryPoint="Windows.FullTrustApplication">
+    <!-- D90: the Id stays "TallyCheck": Start tiles, pins and the Store update check (store_updates.rs) use it. -->
+    <Application Id="TallyCheck" Executable="Tabrix.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="{{DISPLAY_NAME}}"
         Description="Offline accounting, employees and payroll."

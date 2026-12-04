@@ -331,7 +331,7 @@ export default function Invoices() {
             <button className="btn btn-secondary" disabled={fixing} onClick={() => setStockProblem(null)}>Close</button>
           </>}>
           <p className="text-sm text-gray-800">{stockProblem.message}</p>
-          <p className="text-sm text-gray-600 mt-3">TallyCheck is counting how many <strong>{stockProblem.item}</strong> you have, and the count is lower than this invoice. If you don’t need TallyCheck to count it (for example you make it yourself), stop counting it and the invoice is posted. If you do, record the bill that brought it in, or adjust the stock, then post again.</p>
+          <p className="text-sm text-gray-600 mt-3">Tabrix is counting how many <strong>{stockProblem.item}</strong> you have, and the count is lower than this invoice. If you don’t need Tabrix to count it (for example you make it yourself), stop counting it and the invoice is posted. If you do, record the bill that brought it in, or adjust the stock, then post again.</p>
         </Dialog>
       )}
       <PageHeader
@@ -496,8 +496,12 @@ export default function Invoices() {
                 );
               }
               return (
-                <button onClick={() => startPoEdit(r)} className="btn-link" title="Click to edit PO No">
-                  {r.poNumber || 'add'}
+                <button
+                  onClick={() => startPoEdit(r)}
+                  className={r.poNumber ? 'btn-link' : 'btn-link !text-gray-400 hover:!text-orange-700'}
+                  title={r.poNumber ? 'Click to edit PO No' : 'Click to add a PO number'}
+                >
+                  {r.poNumber || '—'}
                 </button>
               );
             }},
@@ -514,7 +518,7 @@ export default function Invoices() {
                 <select
                   value={r.status}
                   onChange={(e) => changeStatus(r, e.target.value)}
-                  style={{ width: 104, height: '1.75rem', fontSize: '0.75rem' }}
+                  className={`status-select is-${r.status.toLowerCase()}`}
                   title="Change the status — the ledger entry follows"
                 >
                   {options.map((o) => <option key={o} value={o}>{o}</option>)}

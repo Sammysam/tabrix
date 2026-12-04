@@ -40,11 +40,11 @@ export default function UpdateDialog({ initial, onClose }: { initial: UpdateStat
 
   if (restarting) {
     return (
-      <Dialog title="Updating TallyCheck" onClose={() => undefined} buttons={null}>
+      <Dialog title="Updating Tabrix" onClose={() => undefined} buttons={null}>
         <p className="text-sm text-gray-700">
           {store
-            ? `TallyCheck ${restarting} is downloaded from the Microsoft Store. TallyCheck will now close, install the update and open again by itself (if it does not, open it from the Start menu). Your data is kept.`
-            : `TallyCheck ${restarting} is downloaded and checked. TallyCheck will now close, install the update and open again by itself. Your data is kept.`}
+            ? `Tabrix ${restarting} is downloaded from the Microsoft Store. Tabrix will now close, install the update and open again by itself (if it does not, open it from the Start menu). Your data is kept.`
+            : `Tabrix ${restarting} is downloaded and checked. Tabrix will now close, install the update and open again by itself. Your data is kept.`}
         </p>
       </Dialog>
     );
@@ -68,22 +68,22 @@ export default function UpdateDialog({ initial, onClose }: { initial: UpdateStat
     >
       <div className="text-sm text-gray-700 space-y-2">
         {checking && <p>Checking for a newer version…</p>}
-        {status && <p>You have TallyCheck <b>{status.current}</b>.</p>}
+        {status && <p>You have Tabrix <b>{status.current}</b>.</p>}
         {store && !status?.supported && (
-          <p>This copy of TallyCheck is updated by {STORE_NAME}, which installs new versions by itself.</p>
+          <p>This copy of Tabrix is updated by {STORE_NAME}, which installs new versions by itself.</p>
         )}
         {store && status?.supported && (
           <p className="text-xs text-gray-500">This copy is updated through the Microsoft Store. Only the Store is contacted; your books stay on this PC.</p>
         )}
         {status && status.channel !== 'store' && !status.supported && (
-          <p>This copy of TallyCheck is not set up to update itself. Install a newer version from its installer.</p>
+          <p>This copy of Tabrix is not set up to update itself. Install a newer version from its installer.</p>
         )}
         {status?.supported && status.error && <p className="text-amber-700">{status.error}</p>}
         {status?.supported && !status.error && !available && <p>You have the newest version.</p>}
         {available && (
           <>
             <p>
-              <b>TallyCheck {available.version}</b> is available
+              <b>Tabrix {available.version}</b> is available
               {available.date ? ` (published ${available.date.slice(0, 10)})` : ''}.
             </p>
             {store && !available.notes && (
@@ -95,7 +95,7 @@ export default function UpdateDialog({ initial, onClose }: { initial: UpdateStat
               </div>
             )}
             <p className="text-xs text-gray-500">
-              TallyCheck closes while it updates and opens again by itself. Your data is kept, and a copy of the database is
+              Tabrix closes while it updates and opens again by itself. Your data is kept, and a copy of the database is
               made before the new version changes it. Make a backup first if you have not today (File → Backup and restore).
             </p>
           </>

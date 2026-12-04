@@ -239,14 +239,14 @@ try {
   await check('suggests account matches and new accounts', async () => {
     await clickText('Next: match the accounts');
     await waitFor(`document.body.innerText.includes('Match each QuickBooks Online account')`, 'accounts step');
-    const chosen = (k) => evaluate(`(() => { const s = document.querySelector(${JSON.stringify(`select[aria-label="TallyCheck account for ${k}"]`)}); return s.options[s.selectedIndex].textContent; })()`);
+    const chosen = (k) => evaluate(`(() => { const s = document.querySelector(${JSON.stringify(`select[aria-label="Tabrix account for ${k}"]`)}); return s.options[s.selectedIndex].textContent; })()`);
     if (!(await chosen('Accounts Receivable (A/R)')).startsWith('1100')) throw new Error('A/R not matched to 1100');
     if (!(await chosen('Accounts Payable (A/P)')).startsWith('2000')) throw new Error('A/P not matched to 2000');
     if (!(await chosen("Owner's Equity")).startsWith('3000')) throw new Error("Owner's Equity not matched");
     const officeType = await evaluate(`document.querySelector('select[aria-label="Type for Office Equipment"]').value`);
     if (officeType !== 'ASSET') throw new Error('Office Equipment type ' + officeType);
     // The bank account: use the app's own 1000 Cash.
-    await selectByLabel('TallyCheck account for Checking', '1000 ');
+    await selectByLabel('Tabrix account for Checking', '1000 ');
     await shot('03-accounts');
   });
 

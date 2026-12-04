@@ -7,6 +7,7 @@ use super::{as_js_number, nullable, opt_string, Rule, Validator};
 use app_core::money::{Money, MAX_NUMERIC_15_2_CENTS};
 use app_core::AppError;
 use employees::docs::{DocFields, CATEGORIES};
+use employees::idtypes::{is_country_code, ID_TYPES};
 use employees::records::{EmployeeFields, EMPLOYMENT_TYPES, STATUSES};
 use employees::salaries::{BankFields, SalaryFields};
 use serde_json::{Map, Number, Value};
@@ -96,6 +97,8 @@ pub(crate) fn employee_rules(v: &mut Validator, optional: bool) {
             "notes",
             "epfNumber",
             "nationalId",
+            "country",
+            "idType",
             "resignedDate",
             "userId",
         ],
@@ -112,6 +115,13 @@ pub(crate) fn employee_rules(v: &mut Validator, optional: bool) {
         .field("employmentType", true, &[Rule::IsEnum(EMPLOYMENT_TYPES)])
         .field("epfNumber", true, &[Rule::IsString, Rule::MaxLength(50)])
         .field("nationalId", true, &[Rule::IsString, Rule::MaxLength(50)])
+        // D87: the employee's country and the kind of identification number.
+        .field(
+            "country",
+            true,
+            &[Rule::IsString, Rule::Matches(is_country_code, "country must be a 2-letter country code, e.g. LK or US")],
+        )
+        .field("idType", true, &[Rule::IsEnum(ID_TYPES)])
         .field("resignedDate", true, &[Rule::IsDateFormat])
         .field("userId", true, &[Rule::IsUuid]);
 }
@@ -133,6 +143,8 @@ pub fn employee(body: Map<String, Value>, optional: bool) -> Result<EmployeeFiel
         employment_type: required_text(&m, "employmentType"),
         epf_number: nullable(&m, "epfNumber"),
         national_id: nullable(&m, "nationalId"),
+        country: nullable(&m, "country"),
+        id_type: nullable(&m, "idType"),
         resigned_date: nullable(&m, "resignedDate"),
         user_id: nullable(&m, "userId"),
     })
