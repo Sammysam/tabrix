@@ -3,6 +3,13 @@
 // points at the top with every release (the same points as the release notes).
 
 export const WHATS_NEW: Record<string, string[]> = {
+  '1.1.5': [
+    'TallyCheck is now Tabrix: a new name and logo. Your books, users and settings stay exactly where they were.',
+    'Save a report (Profit & Loss, Balance Sheet, Cash Flow, AR / AP Aging) under Reports → Saved Reports and open it again with live figures.',
+    'Export to Excel (.xlsx) and Save as PDF in a classic statement layout, from the toolbar, the File menu or an AI assistant answer.',
+    'Cleaner screens: one colour for links, larger page titles, a shorter navigation pane and clearer report totals.',
+    'Security updates to the libraries Tabrix uses.',
+  ],
   '1.1.4': [
     'Sign in with your email. The first-run screen and New user ask for an email; usernames still work, and administrators can add an email to existing users (Users → ⋮ → Add email).',
     'US payroll: enter what employees were already paid this year before Tabrix (US payroll → Payroll before Tabrix). It counts towards the wage limits and Forms 941, 940 and W-2.',

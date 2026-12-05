@@ -9,7 +9,7 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ### Changed
 - The product is now called **Tabrix** (D89): every screen, message, report footer and document
-  says Tabrix; the logo, the data folder, updates and existing installations are unchanged.
+  says Tabrix.
 - Tabrix everywhere (D90): the program installs as Tabrix (the old TallyCheck program is removed
   by the installer, never the books), new installs keep their books in `TabrixData` while existing
   `TallyCheckData` folders are used where they are, the new ribbon "T" icon, `Tabrix-backup-…` backup
