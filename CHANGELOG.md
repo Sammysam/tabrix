@@ -7,6 +7,8 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-05
+
 ### Changed
 - The product is now called **Tabrix** (D89): every screen, message, report footer and document
   says Tabrix.
