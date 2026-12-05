@@ -168,8 +168,8 @@ Actions runs them on Windows and macOS for every push ([docs/ci-cd.md](docs/ci-c
 
 Data lives in a per-user folder, never in the program folder:
 
-- Windows: `%LOCALAPPDATA%\TabrixData` (`TabrixCheckData` on PCs set up before the rename)
-- macOS: `~/Library/Application Support/TabrixData` (`TabrixCheckData` on Macs set up before the rename)
+- Windows: `%LOCALAPPDATA%\TabrixData` (`TallyCheckData` on PCs set up before the rename)
+- macOS: `~/Library/Application Support/TabrixData` (`TallyCheckData` on Macs set up before the rename)
 
 `ACCOUNTING_DATA_DIR` overrides it. The folder holds `accounting.db` (+ WAL files), `secrets/`
 (keys protected by Windows DPAPI or the macOS Keychain), `files/`, `logs/` and an optional
@@ -193,7 +193,7 @@ bodies, passwords, tokens or keys.
   [Importer](docs/importer.md) · [Schema differences](docs/schema-differences.md)
 - [Installer and updates](docs/installer-and-updates.md) · [Microsoft Store](docs/microsoft-store.md) ·
   [macOS](docs/macos.md) · [CI/CD](docs/ci-cd.md)
-- [User guide (PDF)](docs/user-guide/TabrixCheck-User-Guide.pdf)
+- [User guide (PDF)](docs/user-guide/Tabrix-User-Guide.pdf)
 
 ## Contributing and security
 

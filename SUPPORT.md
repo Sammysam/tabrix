@@ -2,7 +2,7 @@
 
 ## Using the app
 
-- **User guide:** [docs/user-guide/TallyCheck-User-Guide.pdf](docs/user-guide/TallyCheck-User-Guide.pdf)
+- **User guide:** [docs/user-guide/Tabrix-User-Guide.pdf](docs/user-guide/Tabrix-User-Guide.pdf)
   covers setup, invoices, bills, banking, reports, payroll, backups and the Claude connector.
 - **In the app:** Help → About Tabrix shows the version you are running.
 - **Forgotten password or username:** use "Forgot password?" or "Forgot username?" on the
