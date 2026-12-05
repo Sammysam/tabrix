@@ -90,8 +90,9 @@ def main() -> int:
     ap.add_argument("--publisher", help='e.g. "CN=12345678-ABCD-…" from Partner Center')
     ap.add_argument("--publisher-display-name")
     # The name reserved in Partner Center (Package/Properties/DisplayName); the Store refuses others.
-    # D90: stays "TallyCheck.io" until "Tabrix" is reserved for this product in Partner Center.
-    ap.add_argument("--display-name", default="TallyCheck.io",
+    # D90: "Tabrix", the name reserved for this product in Partner Center (it was "TallyCheck.io").
+    # The identity name and publisher never change: they tie the package to the account and its users.
+    ap.add_argument("--display-name", default="Tabrix",
                     help="must match a product name reserved in Partner Center exactly (case counts)")
     ap.add_argument("--test", action="store_true", help="test identity and test data folder")
     ap.add_argument("--version", help="defaults to tauri.conf.json's version, as x.y.z.0")

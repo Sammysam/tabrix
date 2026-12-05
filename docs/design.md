@@ -1390,8 +1390,7 @@ recommendations without answering each one individually; revisit any of them on 
     privacy, support and install docs, release and build scripts say Tabrix.
   Kept, because they cannot change without breaking installed copies or the stores: the identifier
   `lk.cenango.accounting` (WebView data and update identity), the update signing key, the Microsoft
-  Store package identity `Cenango.TallyCheck.io`, its application Id `TallyCheck` and reserved
-  name "TallyCheck.io" (until "Tabrix" is reserved in Partner Center), the macOS Keychain service
+  Store package identity `Cenango.TallyCheck.io`, its application Id `TallyCheck` (the display name is "Tabrix" since the product was renamed in Partner Center), the macOS Keychain service
   "TallyCheck data protection" (it holds the key to the encrypted files), the update-signing key
   folder, the AI model id and its Hugging Face repository, and the `info@tallycheck.io` address.
   The preserve record (`preserve/desktop-identity.json`) holds the new names and the oldest data

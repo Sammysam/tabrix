@@ -1,6 +1,6 @@
 # D47: builds the Microsoft Store package (MSIX) on GitHub and uploads it to Partner Center as a
-# draft submission of TallyCheck.io. Submitting it for certification stays a person's job: open
-# Partner Center → TallyCheck.io → the draft submission, check it and press "Submit for
+# draft submission of Tabrix (Store ID 9NT8GSP29ZS8). Submitting it for certification stays a person's job: open
+# Partner Center → Tabrix → the draft submission, check it and press "Submit for
 # certification" (like the Mac App Store workflow, which stops at TestFlight).
 #
 # Runs when a tag v<version> is pushed, or by hand (Actions → Microsoft Store package → Run
@@ -43,8 +43,8 @@ env:
   MSIX_IDENTITY_NAME: Cenango.TallyCheck.io
   MSIX_PUBLISHER: CN=10446E21-680A-45CC-AC6E-7844866B02E5
   MSIX_PUBLISHER_DISPLAY_NAME: Cenango
-  MSIX_DISPLAY_NAME: TallyCheck.io
-  # TallyCheck.io's Store ID (Partner Center → Product identity); public, it is in the Store link.
+  MSIX_DISPLAY_NAME: Tabrix
+  # The product's Store ID (Partner Center → Product identity); public, it is in the Store link.
   MSSTORE_PRODUCT_ID: 9NT8GSP29ZS8
   PYTHONIOENCODING: utf-8
 
@@ -124,17 +124,17 @@ jobs:
             Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
           if ($missing) {
             Write-Host "::notice::Not uploaded: secrets not set ($($missing -join ', ')). Download the Tabrix-MicrosoftStore artifact and upload it in Partner Center (docs/microsoft-store.md)."
-            "Not uploaded (Partner Center secrets not set). Download the **Tabrix-MicrosoftStore** artifact and upload it in Partner Center → TallyCheck.io → Packages." >> $env:GITHUB_STEP_SUMMARY
+            "Not uploaded (Partner Center secrets not set). Download the **Tabrix-MicrosoftStore** artifact and upload it in Partner Center → Tabrix → Packages." >> $env:GITHUB_STEP_SUMMARY
             exit 0
           }
           msstore reconfigure --tenantId $env:MSSTORE_TENANT_ID --sellerId $env:MSSTORE_SELLER_ID `
             --clientId $env:MSSTORE_CLIENT_ID --clientSecret $env:MSSTORE_CLIENT_SECRET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $msix = (Get-ChildItem target/msix/Tabrix_*_x64.msix | Select-Object -First 1).FullName
-          Write-Host "Uploading $msix to TallyCheck.io ($env:MSSTORE_PRODUCT_ID) as a draft"
+          Write-Host "Uploading $msix to Tabrix ($env:MSSTORE_PRODUCT_ID) as a draft"
           # The folder (not the repository root) as the project path, so the CLI uses the given
           # package instead of trying to detect and build a project type of its own.
           msstore publish target/msix --inputFile $msix --appId $env:MSSTORE_PRODUCT_ID --noCommit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "Uploaded as a draft. Open Partner Center → TallyCheck.io → the draft submission, check it and press Submit for certification." >> $env:GITHUB_STEP_SUMMARY
+          "Uploaded as a draft. Open Partner Center → Tabrix → the draft submission, check it and press Submit for certification." >> $env:GITHUB_STEP_SUMMARY
 

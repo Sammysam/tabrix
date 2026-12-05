@@ -65,9 +65,10 @@ cd frontend && npm ci && npm run build && cd ..
 python tools/build_msix.py --identity-name "<Name>" --publisher "CN=<…>" --publisher-display-name "<PublisherDisplayName>"
 ```
 
-The name reserved in Partner Center is **TallyCheck.io**, which is the script's default display name
-(D90: it stays until **Tabrix** is reserved for this product in Partner Center; the package identity
-`Cenango.TallyCheck.io` never changes)
+The product's display name in Partner Center is **Tabrix** (D90; it was reserved as
+**TallyCheck.io**), which is the script's default display name for both the package and the
+application. The package identity `Cenango.TallyCheck.io` and the publisher never change: they tie
+the package to the account and its existing users
 (`--display-name` changes it; Package/Properties/DisplayName must be a reserved name, or the upload is refused). Cenango's
 values: `--identity-name "Cenango.TallyCheck.io" --publisher "CN=10446E21-680A-45CC-AC6E-7844866B02E5"
 --publisher-display-name "Cenango"`.
@@ -98,9 +99,9 @@ Optional before uploading: run the **Windows App Certification Kit** on the pack
 
 `.github/workflows/msix.yml` builds the package on GitHub and, when a tag `v<version>` is pushed (or
 on a hand run with "upload" ticked), uploads it to Partner Center as a **draft submission** of
-TallyCheck.io with the Microsoft Store Developer CLI (`msstore publish … --noCommit`). The draft
+Tabrix (Store ID 9NT8GSP29ZS8) with the Microsoft Store Developer CLI (`msstore publish … --noCommit`). The draft
 starts from the last published submission, so the listing, pricing and age ratings carry over; only
-the package is new. A person then opens Partner Center → TallyCheck.io → the draft, checks it and
+the package is new. A person then opens Partner Center → Tabrix → the draft, checks it and
 presses **Submit for certification**. A hand run of a version that is already in the Store should
 build only (untick "upload"): the Store refuses a package that is not newer.
 
