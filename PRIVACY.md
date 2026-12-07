@@ -3,7 +3,7 @@
 Last updated: 14 November 2026
 
 Tabrix Desktop is an offline accounting, invoicing and payroll application for Windows and
-macOS, published by Cenango (Pvt) Ltd ("we"). This policy explains what happens to your
+macOS, published by Zen Ventures Group LLC ("we"). This policy explains what happens to your
 information when you use the desktop app. The website and the hosted Tabrix Web edition have
 their own policy at https://tabrix.io/privacy.
 

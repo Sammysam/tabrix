@@ -31,7 +31,7 @@ people take part in the project, and when someone represents the project in publ
 ## Reporting
 
 If you see or experience behaviour that breaks this code, email **info@tallycheck.io** with
-"Code of conduct" in the subject. Reports are read by the maintainers at Cenango (Pvt) Ltd and
+"Code of conduct" in the subject. Reports are read by the maintainers at Zen Ventures Group LLC and
 kept confidential; we will reply within 5 working days. If a maintainer is involved, say so and
 the report will be handled by the others.
 

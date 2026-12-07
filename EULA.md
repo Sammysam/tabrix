@@ -6,7 +6,7 @@
 
 *Version: draft of 30 November 2026.*
 
-This agreement is between **Cenango (Pvt) Ltd** ("Cenango", "we") and the person or business that
+This agreement is between **Zen Ventures Group LLC** ("Zen Ventures", "we") and the person or business that
 installs or uses the Tabrix app obtained from the Microsoft Store or the Mac App Store ("you").
 By installing or using the app you accept this agreement. If you do not accept it, do not install or
 use the app.
@@ -130,8 +130,8 @@ about the App.
 
 1. Is a separate EULA for the compiled Store app compatible with also publishing the source under
    MIT / Apache-2.0? Is the split in 1.2 (code licence vs. distribution terms and liability) sound?
-2. Which law and courts: Sri Lanka (Cenango (Pvt) Ltd) or a US state, given that Cenango Financial
-   LLC holds the store accounts and most payroll users would be in the US?
+2. Which law and courts: which US state, given that Zen Ventures Group LLC publishes the app,
+   Cenango Financial LLC holds the store accounts and most payroll users would be in the US?
 3. Are the warranty disclaimer and liability cap enforceable against US small businesses and
    consumers, and in which states are they limited (e.g. consumer protection laws)?
 4. With a free Store app, the 12-month cap is zero. What minimum amount should apply?

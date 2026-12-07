@@ -629,7 +629,7 @@ recommendations without answering each one individually; revisit any of them on 
   from the product design). Kept on purpose so existing installations keep working: the data folder
   the data folder (see D46), the identifier `lk.cenango.accounting`, `cenango-mcp.exe`,
   `CENANGO_API_KEY` and the plugin id `cenango-accounting`. The publisher and copyright holder stay
-  Cenango (Pvt) Ltd (D54). The installer installs to `%LOCALAPPDATA%\TallyCheck`, so a PC with
+  Zen Ventures Group LLC (D91). The installer installs to `%LOCALAPPDATA%\TallyCheck`, so a PC with
   the old "Cenango Accounting" uninstalls that first (its data is kept).
 
 - **D45 In-app updates** (2026-10-30). Tauri's updater
@@ -1395,6 +1395,15 @@ recommendations without answering each one individually; revisit any of them on 
   folder, the AI model id and its Hugging Face repository, and the `info@tallycheck.io` address.
   The preserve record (`preserve/desktop-identity.json`) holds the new names and the oldest data
   folder (`oldestDataDirName`).
+
+- **D91 Copyright holder and publisher Zen Ventures Group LLC** (requested 2026-12-07). The copyright
+  holder and publisher of Tabrix is **Zen Ventures Group LLC** (it replaces Cenango (Pvt) Ltd of D54):
+  `LICENSE-MIT`, `NOTICE`, README, `PRIVACY.md`, `SUPPORT.md`, `CODE_OF_CONDUCT.md`, the draft EULA,
+  `THIRD-PARTY-NOTICES.txt` (and its generator), the installer publisher and copyright in
+  `tauri.conf.json`, Help → About and the Claude plugin owner. Unchanged: the Microsoft Store
+  publisher identity and its display name "Cenango" (fixed by the Partner Center account), the Apple
+  developer certificate name, the identifier `lk.cenango.accounting` and the `info@tallycheck.io`
+  address.
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check

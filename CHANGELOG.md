@@ -7,6 +7,9 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+### Changed
+- Copyright holder and publisher: Zen Ventures Group LLC (license, notices, About, installer).
+
 ## [1.1.5] - 2026-12-05
 
 ### Changed

@@ -26,7 +26,7 @@ showing them. A made-up company is enough to show a problem.
 
 ## What to expect
 
-Tabrix is maintained by a small team at Cenango (Pvt) Ltd. We read every issue, but cannot
+Tabrix is maintained by a small team at Zen Ventures Group LLC. We read every issue, but cannot
 promise a reply time for free support. Security reports are answered within 3 working days.
 
 ## Contributing

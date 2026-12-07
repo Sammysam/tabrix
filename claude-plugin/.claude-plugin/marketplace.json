@@ -1,6 +1,6 @@
 {
   "name": "cenango",
-  "owner": { "name": "Cenango (Pvt) Ltd" },
+  "owner": { "name": "Zen Ventures Group LLC" },
   "plugins": [
     {
       "name": "cenango-accounting",

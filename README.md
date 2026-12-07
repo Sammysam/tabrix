@@ -204,7 +204,7 @@ Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-Copyright (C) 2026 Cenango (Pvt) Ltd.
+Copyright (C) 2026 Zen Ventures Group LLC.
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE)
 (`MIT OR Apache-2.0`), at your option. The Tabrix and Cenango names and logos are not
