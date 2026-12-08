@@ -6,7 +6,7 @@ export const WHATS_NEW: Record<string, string[]> = {
   '1.1.5': [
     'TallyCheck is now Tabrix: a new name and logo. Your books, users and settings stay exactly where they were.',
     'Save a report (Profit & Loss, Balance Sheet, Cash Flow, AR / AP Aging) under Reports → Saved Reports and open it again with live figures.',
-    'Export to Excel (.xlsx) and Save as PDF in a classic statement layout, from the toolbar, the File menu or an AI assistant answer.',
+    'Export to Excel (.xlsx) and Save as PDF in a classic statement layout, from the toolbar, the File menu or an Ask Tabby answer.',
     'Cleaner screens: one colour for links, larger page titles, a shorter navigation pane and clearer report totals.',
     'Security updates to the libraries Tabrix uses.',
   ],

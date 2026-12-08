@@ -83,7 +83,7 @@ export default function AiSetupDialog({
 
   const buttons = ready ? (
     <>
-      <button type="button" className="btn btn-primary" onClick={onReady} data-testid="ai-setup-start">Open Ask AI</button>
+      <button type="button" className="btn btn-primary" onClick={onReady} data-testid="ai-setup-start">Open Ask Tabby</button>
       <button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>
     </>
   ) : status.download ? (
@@ -108,7 +108,7 @@ export default function AiSetupDialog({
 
   return (
     <Dialog
-      title={mode === 'intro' ? 'New in Tabrix: AI assistant (experimental)' : 'Install the AI assistant?'}
+      title={mode === 'intro' ? 'New in Tabrix: Ask Tabby, the AI assistant (experimental)' : 'Install Ask Tabby?'}
       onClose={onClose}
       width={620}
       buttons={buttons}
@@ -161,7 +161,7 @@ export default function AiSetupDialog({
         )}
         {ready && (
           <p className="flex items-center gap-2 text-green-700 font-medium" data-testid="ai-setup-ready">
-            <CheckCircle2 size={16} /> The AI assistant is ready. Open it any time with Ask AI on the toolbar (Ctrl+K).
+            <CheckCircle2 size={16} /> Ask Tabby is ready. Open it any time with Ask Tabby on the toolbar (Ctrl+K).
           </p>
         )}
         {status.lastError && !status.download && <p className="text-xs text-red-600">{status.lastError}</p>}

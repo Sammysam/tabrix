@@ -324,10 +324,10 @@ export default function AssistantPanel({ onClose }: { onClose: () => void }) {
   const ready = status?.installed && !status.download;
 
   return (
-    <aside className="desk-assistant" aria-label="AI assistant" data-testid="assistant-panel">
+    <aside className="desk-assistant" aria-label="Ask Tabby" data-testid="assistant-panel">
       <header className="desk-assistant-head">
         <Sparkles size={16} className="text-orange-500" />
-        <span className="font-semibold text-sm text-gray-800 flex-1">Ask Tabrix</span>
+        <span className="font-semibold text-sm text-gray-800 flex-1">Ask Tabby</span>
         <button type="button" className="desk-assistant-newchat" title="Start a new chat" onClick={newChat} disabled={!messages.length}>
           <SquarePen size={14} /> New chat
         </button>

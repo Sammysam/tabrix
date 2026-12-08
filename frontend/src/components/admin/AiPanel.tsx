@@ -49,17 +49,17 @@ export default function AiPanel() {
       <section className="card">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h3 className="text-sm font-semibold text-gray-800">Use the AI assistant</h3>
+            <h3 className="text-sm font-semibold text-gray-800">Use Ask Tabby (AI assistant)</h3>
             <p className="text-xs text-gray-500 mt-0.5">
               {status.enabled === false
-                ? 'Off: the Ask AI button is hidden and nobody can use the assistant. The downloaded model is kept.'
-                : on ? 'On: Ask AI is on the toolbar (Ctrl+K).' : 'Not chosen yet: Tabrix asks when Ask AI is first clicked, and downloads the model if you agree.'}
+                ? 'Off: the Ask Tabby button is hidden and nobody can use the assistant. The downloaded model is kept.'
+                : on ? 'On: Ask Tabby is on the toolbar (Ctrl+K).' : 'Not chosen yet: Tabrix asks when Ask Tabby is first clicked, and downloads the model if you agree.'}
             </p>
           </div>
           <label className="inline-flex items-center gap-2 text-sm shrink-0">
             <input type="checkbox" role="switch" checked={on} disabled={!status.canManage || working} data-testid="ai-enabled"
               onChange={(e) => act(() => api.put('/assistant/preference', { enabled: e.target.checked }),
-                e.target.checked ? 'AI assistant turned on.' : 'AI assistant turned off.')} />
+                e.target.checked ? 'Ask Tabby turned on.' : 'Ask Tabby turned off.')} />
             {on ? 'On' : 'Off'}
           </label>
         </div>
@@ -147,7 +147,7 @@ export default function AiPanel() {
       <section className="card">
         <h3 className="text-sm font-semibold text-gray-800">What it can do now</h3>
         <ul className="text-sm text-gray-700 list-disc pl-5 mt-2 space-y-1">
-          <li>Open it with the <b>Ask AI</b> button on the toolbar (or Ctrl+K).</li>
+          <li>Open it with the <b>Ask Tabby</b> button on the toolbar (or Ctrl+K).</li>
           <li>Answers from your books: what customers owe, what you owe, profit and loss, bank balances, bank lines to match. The real figures show in a table under each answer.</li>
           <li>Each person sees only what their role allows (figures need the Reports permission).</li>
           <li>Explains accounting words and how to do things in Tabrix.</li>

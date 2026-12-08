@@ -9,6 +9,7 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ### Changed
 - Copyright holder and publisher: Zen Ventures Group LLC (license, notices, About, installer).
+- The AI assistant is now called Ask Tabby (toolbar button, chat pane, Settings → AI).
 
 ## [1.1.5] - 2026-12-05
 

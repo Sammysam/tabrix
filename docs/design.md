@@ -1405,6 +1405,13 @@ recommendations without answering each one individually; revisit any of them on 
   developer certificate name, the identifier `lk.cenango.accounting` and the `info@tallycheck.io`
   address.
 
+- **D92 The assistant is called Ask Tabby** (requested 2026-12-08). The local AI assistant (D86) is
+  named **Ask Tabby** wherever people see it: the toolbar button, the chat pane title, View → Show /
+  Hide Ask Tabby, the setup window, Settings → AI, the model name in the catalogue ("Ask Tabby"), the
+  "turned off" message and the activity log ("Turned Ask Tabby on / off"). The model's own
+  instructions are unchanged (renaming it there could change its answers), and so are the routes, the
+  model folder `tallycheck-trained` and its Hugging Face address.
+
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check
   (`LoginThrottle::begin`, so parallel guesses stop at 5), keys are per username **and** per side

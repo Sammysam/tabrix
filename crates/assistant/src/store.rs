@@ -45,7 +45,7 @@ pub async fn download(dir: &Path, model: &Model, progress: &Progress) -> Result<
                 continue;
             }
             return Err(Error::Download(
-                "The download link for the Tabrix AI model isn't set up yet. Try again after updating Tabrix."
+                "The download link for the Ask Tabby model isn't set up yet. Try again after updating Tabrix."
                     .to_string(),
             ));
         }

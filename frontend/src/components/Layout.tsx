@@ -56,7 +56,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+E', 'Export the tables on this screen to Excel'],
   ['F5', 'Refresh this screen'],
   ['Ctrl+B', 'Show or hide the navigation pane'],
-  ['Ctrl+K', 'Ask the AI assistant'],
+  ['Ctrl+K', 'Ask Tabby (AI assistant)'],
   ['Alt+Left / Alt+Right', 'Back / forward'],
   ['Alt+letter', 'Open a menu (Alt+F opens File)'],
   ['F1', 'This list'],
@@ -363,7 +363,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { label: paneOpen ? 'Hide navigation pane' : 'Show navigation pane', shortcut: 'Ctrl+B', onSelect: togglePane },
     ...(ai?.enabled === false
       ? []
-      : [{ label: assistantOpen ? 'Hide AI assistant' : 'Show AI assistant', shortcut: 'Ctrl+K', onSelect: askAi }]),
+      : [{ label: assistantOpen ? 'Hide Ask Tabby' : 'Show Ask Tabby', shortcut: 'Ctrl+K', onSelect: askAi }]),
     { label: 'Reload window', shortcut: 'Ctrl+Shift+R', onSelect: () => window.location.reload() },
   ];
 
@@ -416,7 +416,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { label: 'PDF', title: 'Save the report on this screen as a PDF', icon: FileText, onClick: () => exportAs('pdf') },
     ...(ai?.enabled === false
       ? []
-      : [null, { label: 'Ask AI', title: keyLabel('Ask the AI assistant (Ctrl+K)'), icon: Sparkles, onClick: askAi }]),
+      : [null, { label: 'Ask Tabby', title: keyLabel('Ask Tabby, the AI assistant (Ctrl+K)'), icon: Sparkles, onClick: askAi }]),
   ];
   // No divider twice in a row when a whole group is hidden by permissions.
   const tools = toolbar.filter((b, i, all) => b !== null || (i > 0 && all[i - 1] !== null));

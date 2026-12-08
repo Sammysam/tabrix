@@ -69,7 +69,7 @@ async fn enabled(s: &AppState) -> AppResult<Option<bool>> {
 }
 
 const ENABLED_KEY: &str = "assistant.enabled";
-const TURNED_OFF: &str = "The AI assistant is turned off. An administrator can turn it on under Settings → AI.";
+const TURNED_OFF: &str = "Ask Tabby is turned off. An administrator can turn it on under Settings → AI.";
 
 async fn require_enabled(s: &AppState) -> AppResult<()> {
     if enabled(s).await? == Some(false) {
@@ -134,7 +134,7 @@ pub async fn preference(
     tx.commit().await?;
     Ok(Json(json!({
         "enabled": on,
-        "name": if on { "Turned the AI assistant on" } else { "Turned the AI assistant off" },
+        "name": if on { "Turned Ask Tabby on" } else { "Turned Ask Tabby off" },
     })))
 }
 

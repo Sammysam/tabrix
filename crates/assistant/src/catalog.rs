@@ -65,7 +65,7 @@ const TOKENIZER_NAME: &str = "tokenizer.json";
 /// repository on 2 December 2026).
 pub const TRAINED: Model = Model {
     id: "tallycheck-trained",
-    name: "Tabrix AI",
+    name: "Ask Tabby",
     label: "Trained",
     note: "Tabrix's own model, trained on Tabrix questions; runs on this PC",
     memory_gb: 3.5,

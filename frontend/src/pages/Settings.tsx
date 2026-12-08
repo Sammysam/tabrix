@@ -20,7 +20,7 @@ const TABS = [
   { id: 'documents', label: 'Invoices & documents', icon: FileText, help: 'What prints on invoices and statements: payment details, footer and signatory.' },
   { id: 'closing', label: 'Closing', icon: CalendarCheck, help: 'Lock a closed period so nothing more is posted to it.' },
   { id: 'backup', label: 'Backup & restore', icon: HardDrive, help: 'Encrypted backups, automatic backups every few days, and restoring from a backup.' },
-  { id: 'ai', label: 'AI', icon: Sparkles, help: 'The AI assistant that runs on this PC: download or remove its model.' },
+  { id: 'ai', label: 'AI', icon: Sparkles, help: 'Ask Tabby, the AI assistant that runs on this PC: download or remove its model.' },
   { id: 'integrations', label: 'Integrations', icon: Plug, help: 'Shopify, WooCommerce, PayPal and Stripe: orders arrive as draft invoices, payments as lines to match.' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];

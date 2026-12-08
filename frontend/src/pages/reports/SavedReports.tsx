@@ -30,12 +30,12 @@ export default function SavedReports() {
 
   return (
     <div>
-      <PageHeader title="Saved Reports" subtitle="Reports saved from the report screens or the AI assistant. Opening one shows the figures as they are today, for the dates it was saved with." />
+      <PageHeader title="Saved Reports" subtitle="Reports saved from the report screens or Ask Tabby. Opening one shows the figures as they are today, for the dates it was saved with." />
       {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
       {items && items.length === 0 && (
         <p className="text-sm text-gray-600">
           No saved reports yet. Open a report (for example <Link className="report-link" to="/reports/profit-loss">Profit &amp; Loss</Link>),
-          choose its dates and click <strong>Save report</strong> — or click <strong>Save</strong> under an answer in the AI assistant.
+          choose its dates and click <strong>Save report</strong> — or click <strong>Save</strong> under an answer in Ask Tabby.
         </p>
       )}
       {items && items.length > 0 && (

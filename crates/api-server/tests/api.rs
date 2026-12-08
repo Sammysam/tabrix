@@ -7390,7 +7390,7 @@ async fn assistant_routes_need_sign_in_and_the_model() -> TestResult {
     let status = app.call(Method::GET, "/api/assistant", Some(&admin), None).await?;
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
     assert_eq!(status.body["installed"], json!(false));
-    assert_eq!(status.body["model"], json!("Tabrix AI"));
+    assert_eq!(status.body["model"], json!("Ask Tabby"));
     // The test requests carry no loopback peer address, so this is not "the main PC".
     assert_eq!(status.body["canManage"], json!(false));
     let download = app.call(Method::POST, "/api/assistant/model/download", Some(&admin), None).await?;

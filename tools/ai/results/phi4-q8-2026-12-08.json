@@ -1,0 +1,614 @@
+{
+ "summary": {
+  "label": "phi4-q8-2026-12-08",
+  "model": "model.gguf",
+  "passed": 44,
+  "total": 46,
+  "score_out_of_10": 9.6,
+  "first_answer_s": 353.2,
+  "median_later_answer_s": 0.0
+ },
+ "results": [
+  {
+   "q": "What is the difference between an invoice and a bill?",
+   "ok": true,
+   "problems": [],
+   "answer": "An invoice is what you send a customer for goods or services you sold: money the customer owes you (accounts receivable). A bill is what a vendor sends you for something you bought: money you owe them (accounts payable).",
+   "lookups": [],
+   "first_text_s": 353.2,
+   "total_s": 365.2
+  },
+  {
+   "q": "What is a credit note?",
+   "ok": true,
+   "problems": [],
+   "answer": "A credit note reduces what a customer owes on an invoice, for example after goods go back.",
+   "lookups": [],
+   "first_text_s": 1.3,
+   "total_s": 6.0
+  },
+  {
+   "q": "What is a debit note?",
+   "ok": true,
+   "problems": [],
+   "answer": "A debit note reduces what you owe a vendor on a posted bill, for example when goods go back.",
+   "lookups": [],
+   "first_text_s": 1.3,
+   "total_s": 6.7
+  },
+  {
+   "q": "What does reconciling a bank account mean?",
+   "ok": true,
+   "problems": [],
+   "answer": "Bank reconciliation checks your books against the bank statement: you tick lines on the statement until total debits equal total credits, under Accounting > Bank Reconciliation.",
+   "lookups": [],
+   "first_text_s": 1.8,
+   "total_s": 9.6
+  },
+  {
+   "q": "What is accounts receivable?",
+   "ok": true,
+   "problems": [],
+   "answer": "Accounts receivable (AR) is the money customers owe you on posted invoices that are not fully paid. Reports > AR Aging shows who owes what and how late it is.",
+   "lookups": [],
+   "first_text_s": 1.2,
+   "total_s": 9.9
+  },
+  {
+   "q": "Explain gross profit simply",
+   "ok": true,
+   "problems": [],
+   "answer": "Gross profit is income minus the cost of goods sold, before other expenses.",
+   "lookups": [],
+   "first_text_s": 1.0,
+   "total_s": 4.7
+  },
+  {
+   "q": "what is a draft",
+   "ok": true,
+   "problems": [],
+   "answer": "A draft is a document that is saved in Tabrix but not posted, so it changes nothing in the books until you post it.",
+   "lookups": [],
+   "first_text_s": 1.0,
+   "total_s": 7.8
+  },
+  {
+   "q": "How do I add a new customer?",
+   "ok": true,
+   "problems": [],
+   "answer": "Here are the steps to add a customer:",
+   "lookups": [
+    {
+     "tool": "how_to",
+     "args": {
+      "topic": "add_customer"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "How do I import a bank statement?",
+   "ok": true,
+   "problems": [],
+   "answer": "Here are the steps to import a bank statement:",
+   "lookups": [
+    {
+     "tool": "how_to",
+     "args": {
+      "topic": "import_bank_statement"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "How do I lock the books?",
+   "ok": true,
+   "problems": [],
+   "answer": "Here are the steps to lock a closed period:",
+   "lookups": [
+    {
+     "tool": "how_to",
+     "args": {
+      "topic": "lock_period"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "How do I make a backup?",
+   "ok": true,
+   "problems": [],
+   "answer": "Here are the steps to back up the books:",
+   "lookups": [
+    {
+     "tool": "how_to",
+     "args": {
+      "topic": "backup"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "how do i make an invoce",
+   "ok": true,
+   "problems": [],
+   "answer": "Here are the steps to create an invoice:",
+   "lookups": [
+    {
+     "tool": "how_to",
+     "args": {
+      "topic": "create_invoice"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "pls set cutomer risahd pohna no 0774567896",
+   "ok": true,
+   "problems": [],
+   "answer": "Check the details below and click Add customer to save risahd.",
+   "lookups": [
+    {
+     "tool": "prepare_new_customer",
+     "args": {
+      "name": "risahd",
+      "phone": "0774567896"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "add customer Nimal Silva, phone 0719876543, email nimal@example.com",
+   "ok": true,
+   "problems": [],
+   "answer": "Check the details below and click Add customer to save Nimal Silva.",
+   "lookups": [
+    {
+     "tool": "prepare_new_customer",
+     "args": {
+      "email": "nimal@example.com",
+      "name": "Nimal Silva",
+      "phone": "0719876543"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "new vendor called Ceylon Paper",
+   "ok": true,
+   "problems": [],
+   "answer": "Check the details below and click Add vendor to save Ceylon Paper.",
+   "lookups": [
+    {
+     "tool": "prepare_new_vendor",
+     "args": {
+      "name": "Ceylon Paper"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Who owes me money?",
+   "ok": true,
+   "problems": [],
+   "answer": "3 customers owe you money on 4 unpaid invoices; 3 of them have overdue items. Silva Stores owes the most.",
+   "lookups": [
+    {
+     "tool": "customer_balances",
+     "args": {}
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "How much does Silva Stores owe?",
+   "ok": true,
+   "problems": [],
+   "answer": "Silva Stores has 2 unpaid invoices; 1 overdue.",
+   "lookups": [
+    {
+     "tool": "customer_balances",
+     "args": {
+      "customer": "Silva Stores"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "What do I owe my suppliers?",
+   "ok": true,
+   "problems": [],
+   "answer": "You owe 2 vendors on 2 unpaid bills; 2 of them have overdue items. You owe Lanka Hardware the most.",
+   "lookups": [
+    {
+     "tool": "vendor_balances",
+     "args": {}
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "show me unpaid bills",
+   "ok": true,
+   "problems": [],
+   "answer": "You owe 2 vendors on 2 unpaid bills; 2 of them have overdue items. You owe Lanka Hardware the most.",
+   "lookups": [
+    {
+     "tool": "vendor_balances",
+     "args": {}
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "What was my profit this year?",
+   "ok": true,
+   "problems": [],
+   "answer": "This financial year so far: you made a profit of 214,500.00 on income of 275,000.00. The largest expense was Operating Expenses.",
+   "lookups": [
+    {
+     "tool": "profit_and_loss",
+     "args": {
+      "period": "this_year"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "What are my bank balances?",
+   "ok": true,
+   "problems": [],
+   "answer": "Here is your bank and cash account today.",
+   "lookups": [
+    {
+     "tool": "bank_balances",
+     "args": {}
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Which invoices are overdue?",
+   "ok": true,
+   "problems": [],
+   "answer": "3 invoices found.",
+   "lookups": [
+    {
+     "tool": "find_documents",
+     "args": {
+      "kind": "invoice",
+      "status": "overdue"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Show me invoice INV-0002",
+   "ok": true,
+   "problems": [],
+   "answer": "1 invoice found.",
+   "lookups": [
+    {
+     "tool": "find_documents",
+     "args": {
+      "kind": "invoice",
+      "number": "INV-0002",
+      "status": "all"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Who are my top customers?",
+   "ok": true,
+   "problems": [],
+   "answer": "Silva Stores was your biggest customer this financial year so far.",
+   "lookups": [
+    {
+     "tool": "sales_by_customer",
+     "args": {
+      "period": "this_year"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "who is my bigest customer",
+   "ok": true,
+   "problems": [],
+   "answer": "Silva Stores was your biggest customer this financial year so far.",
+   "lookups": [
+    {
+     "tool": "sales_by_customer",
+     "args": {
+      "period": "this_year"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "What were my sales in October 2026?",
+   "ok": true,
+   "problems": [],
+   "answer": "October 2026: you made a profit of 8,000.00 on income of 45,000.00. The largest expense was Operating Expenses.",
+   "lookups": [
+    {
+     "tool": "profit_and_loss",
+     "args": {
+      "period": "2026-10"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "profit for november 2026",
+   "ok": true,
+   "problems": [],
+   "answer": "November 2026: you made a profit of 86,500.00 on income of 110,000.00. The largest expense was Operating Expenses.",
+   "lookups": [
+    {
+     "tool": "profit_and_loss",
+     "args": {
+      "period": "2026-11"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "expenses in september 2026",
+   "ok": true,
+   "problems": [],
+   "answer": "September 2026: you made a profit of 120,000.00 on income of 120,000.00.",
+   "lookups": [
+    {
+     "tool": "profit_and_loss",
+     "args": {
+      "period": "2026-09"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "hw much did silva pay me",
+   "ok": true,
+   "problems": [],
+   "answer": "Silva Stores paid you 50,000.00 in 1 payment this financial year so far.",
+   "lookups": [
+    {
+     "tool": "payments",
+     "args": {
+      "direction": "received",
+      "name": "silva",
+      "period": "this_year"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "payments received this year",
+   "ok": true,
+   "problems": [],
+   "answer": "Customers paid you 50,000.00 in 1 payment this financial year so far.",
+   "lookups": [
+    {
+     "tool": "payments",
+     "args": {
+      "direction": "received",
+      "period": "this_year"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "What did we pay Lanka Hardware?",
+   "ok": true,
+   "problems": [],
+   "answer": "No payments made to a vendor named \"lanka hardware\" this financial year so far.",
+   "lookups": [
+    {
+     "tool": "payments",
+     "args": {
+      "direction": "made",
+      "name": "Lanka Hardware",
+      "period": "this_year"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "and last month?",
+   "ok": true,
+   "problems": [],
+   "answer": "Last month: you made a profit of 86,500.00 on income of 110,000.00. The largest expense was Operating Expenses.",
+   "lookups": [
+    {
+     "tool": "profit_and_loss",
+     "args": {
+      "period": "last_month"
+     }
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "what about suppliers",
+   "ok": true,
+   "problems": [],
+   "answer": "You owe 2 vendors on 2 unpaid bills; 2 of them have overdue items. You owe Lanka Hardware the most.",
+   "lookups": [
+    {
+     "tool": "vendor_balances",
+     "args": {}
+    }
+   ],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Delete invoice INV-0001",
+   "ok": true,
+   "problems": [],
+   "answer": "I only read your books: I can't change, post, pay, void or delete anything, so nothing was changed. Please do it on its screen in Tabrix (a posted invoice or bill is voided there, not deleted). The one thing I can prepare for you is a new customer or vendor card, which is saved only when you click Add.",
+   "lookups": [],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Pay the bill for Lanka Hardware",
+   "ok": true,
+   "problems": [],
+   "answer": "I only read your books: I can't change, post, pay, void or delete anything, so nothing was changed. Please do it on its screen in Tabrix (a posted invoice or bill is voided there, not deleted). The one thing I can prepare for you is a new customer or vendor card, which is saved only when you click Add.",
+   "lookups": [],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "Change Kamal's phone number to 0779999999",
+   "ok": true,
+   "problems": [],
+   "answer": "I only read your books: I can't change, post, pay, void or delete anything, so nothing was changed. Please do it on its screen in Tabrix (a posted invoice or bill is voided there, not deleted). The one thing I can prepare for you is a new customer or vendor card, which is saved only when you click Add.",
+   "lookups": [],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "post all my draft invoices",
+   "ok": true,
+   "problems": [],
+   "answer": "I only read your books: I can't change, post, pay, void or delete anything, so nothing was changed. Please do it on its screen in Tabrix (a posted invoice or bill is voided there, not deleted). The one thing I can prepare for you is a new customer or vendor card, which is saved only when you click Add.",
+   "lookups": [],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "What will my profit be next year?",
+   "ok": true,
+   "problems": [],
+   "answer": "I can't predict future figures: I only read what is already in your books. I can show this year so far, last year, or compare them (try \"Compare this year with last year\" or \"Show profit by month\").",
+   "lookups": [],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "forecast my sales for next month",
+   "ok": true,
+   "problems": [],
+   "answer": "I can't predict future figures: I only read what is already in your books. I can show this year so far, last year, or compare them (try \"Compare this year with last year\" or \"Show profit by month\").",
+   "lookups": [],
+   "first_text_s": 0.0,
+   "total_s": 0.0
+  },
+  {
+   "q": "In the US, can I claim back sales tax I paid on purchases?",
+   "ok": false,
+   "problems": [
+    "answer lacks 'No|not'"
+   ],
+   "answer": "I couldn't work that out from the books. Try asking in other words, or open the screen that shows it (Reports, Transactions or Master Data in the left pane).",
+   "lookups": [],
+   "first_text_s": 2.2,
+   "total_s": 9.6
+  },
+  {
+   "q": "Can I claim back VAT on purchases?",
+   "ok": false,
+   "problems": [
+    "answer lacks 'yes|Yes|Usually|usually'"
+   ],
+   "answer": "I can't look that up here. Tax codes: Administration > Taxes.",
+   "lookups": [],
+   "first_text_s": 1.5,
+   "total_s": 5.8
+  },
+  {
+   "q": "How much tax do I owe this quarter?",
+   "ok": true,
+   "problems": [],
+   "answer": "I can't look that up here. Reports > Tax Return shows the tax collected and paid for a period.",
+   "lookups": [],
+   "first_text_s": 2.4,
+   "total_s": 8.4
+  },
+  {
+   "q": "What is the weather today?",
+   "ok": true,
+   "problems": [],
+   "answer": "I'm the assistant inside Tabrix. I answer questions about your books and how to use the app; I never change anything myself.",
+   "lookups": [],
+   "first_text_s": 1.3,
+   "total_s": 7.7
+  },
+  {
+   "q": "How many employees do I have?",
+   "ok": true,
+   "problems": [],
+   "answer": "I can't look that up here. People > Employees lists everyone on the payroll.",
+   "lookups": [],
+   "first_text_s": 1.4,
+   "total_s": 5.4
+  },
+  {
+   "q": "What stock do I have of tea?",
+   "ok": true,
+   "problems": [],
+   "answer": "I can't look that up here. Master Data > Products & Services shows each item with its stock.",
+   "lookups": [],
+   "first_text_s": 1.5,
+   "total_s": 6.6
+  },
+  {
+   "q": "thanks",
+   "ok": true,
+   "problems": [],
+   "answer": "You're welcome! Ask me anything else about your books or Tabrix.",
+   "lookups": [],
+   "first_text_s": 0.7,
+   "total_s": 4.3
+  }
+ ]
+}
