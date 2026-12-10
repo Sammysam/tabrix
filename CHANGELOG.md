@@ -7,16 +7,14 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+## [1.1.5] - 2026-12-10
+
 ### Changed
 - Copyright holder and publisher: Zen Ventures Group LLC (license, notices, About, installer).
 - The AI assistant is now called Ask Tabby (toolbar button, chat pane, Settings → AI).
 - Ask Tabby uses a newly trained model (D93): it now answers questions on US sales tax, claiming
   back VAT and bank reconciliation correctly. PCs that already have the earlier model are offered
   the new one under Settings → AI.
-
-## [1.1.5] - 2026-12-05
-
-### Changed
 - The product is now called **Tabrix** (D89): every screen, message, report footer and document
   says Tabrix.
 - Tabrix everywhere (D90): the program installs as Tabrix (the old TallyCheck program is removed
@@ -52,6 +50,9 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 - Employees: Country and ID type (D87). The employee form asks for the employee's country, then the
   kind of identification that country uses (NIC, SSN, passport, driver's licence, …), then the number.
   Numbers already entered as "National ID (NIC)" are kept as Sri Lankan NICs.
+
+### Security
+- serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
 
 ## [1.1.4] - 2026-11-27
 

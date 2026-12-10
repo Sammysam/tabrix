@@ -5,6 +5,7 @@
 export const WHATS_NEW: Record<string, string[]> = {
   '1.1.5': [
     'TallyCheck is now Tabrix: a new name and logo. Your books, users and settings stay exactly where they were.',
+    'The AI assistant is now Ask Tabby, with a newly trained model that answers more questions correctly (US sales tax, claiming back VAT, bank reconciliation). If you already use it, an administrator downloads the new model once under Settings → AI.',
     'Save a report (Profit & Loss, Balance Sheet, Cash Flow, AR / AP Aging) under Reports → Saved Reports and open it again with live figures.',
     'Export to Excel (.xlsx) and Save as PDF in a classic statement layout, from the toolbar, the File menu or an Ask Tabby answer.',
     'Cleaner screens: one colour for links, larger page titles, a shorter navigation pane and clearer report totals.',

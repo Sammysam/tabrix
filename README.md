@@ -84,6 +84,8 @@ Ask Tabby answers questions such as *"What is my bank balance?"*, *"Profit this 
 and checks every amount in its answer against them. Some answers have buttons that open the
 report or save it to Excel or PDF.
 
+<img src="docs/images/ask-tabby.png" alt="Ask Tabby pane next to the dashboard, answering who owes money with a table of customers and how to record a bill with steps" width="100%">
+
 - **Private and offline:** the model runs on the PC's own processor. Questions and answers
   never leave the PC, and nothing is stored in the cloud.
 - **Read-only:** Ask Tabby never posts, pays or changes anything. It sees only what the person
