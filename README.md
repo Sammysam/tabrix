@@ -37,6 +37,7 @@ Run it offline on a Windows PC or MacOS.
 | ✈️ **Works offline** | No internet needed. Online connectors are used only when you sync them. |
 | 🎯 **Exact to the cent** | Double-entry accounting with integer money, balanced journal entries and posted entries that are never deleted. |
 | 👥 **Built for teams** | Roles and permissions, optional two-factor sign-in, an activity log, and other office PCs through LAN mode. |
+| 🤖 **Ask Tabby, a private AI assistant** | Ask questions about your books in plain words. Tabrix's own AI model runs on your PC, so no question or answer leaves it. |
 
 ## Screenshots
 
@@ -72,7 +73,35 @@ Run it offline on a Windows PC or MacOS.
   activity log, encrypted documents, encrypted backups, office LAN mode.
 - **Integrations:** import from CSV/Excel; Shopify, WooCommerce, PayPal and Stripe connectors; a
   Claude (MCP) connector with revocable read-only or draft-only keys.
+- **Ask Tabby:** a local AI assistant that answers questions about the books and about using
+  Tabrix, offline, with Tabrix's own trained model ([below](#ask-tabby-local-ai-assistant)).
 - **Updates:** signed in-app updates (Windows installer) or through the Microsoft Store.
+
+## Ask Tabby (local AI assistant)
+
+Ask Tabby answers questions such as *"What is my bank balance?"*, *"Profit this year?"*,
+*"Who owes me money?"* or *"How do I record a bill?"*. It looks the figures up in your books
+and checks every amount in its answer against them. Some answers have buttons that open the
+report or save it to Excel or PDF.
+
+- **Private and offline:** the model runs on the PC's own processor. Questions and answers
+  never leave the PC, and nothing is stored in the cloud.
+- **Read-only:** Ask Tabby never posts, pays or changes anything. It sees only what the person
+  asking is allowed to see.
+- **Tabrix's own model:** Microsoft Phi-4-mini-instruct (3.8B, MIT licence), fine-tuned on
+  Tabrix questions, Q4_K_M GGUF. It is published at
+  [huggingface.co/Cenango/tabrix-ai-phi4-mini](https://huggingface.co/Cenango/tabrix-ai-phi4-mini).
+
+**How to use it**
+
+1. An Administrator on the main PC clicks **Ask Tabby** on the toolbar (or presses
+   **Ctrl+K**). They can also go to **Settings → AI**.
+2. They click **Download** to get the model, once. It is about 2.5 GB, and it is not part of
+   the installer. Tabrix checks each file's size and SHA-256 before it uses it.
+3. Everyone can then type questions in the Ask Tabby pane, even without an internet
+   connection.
+
+The PC needs about 3.5 GB of free memory while Ask Tabby answers.
 
 ## How it works
 
@@ -93,8 +122,8 @@ platform.
 ## Privacy (GDPR and California)
 
 Tabrix Desktop keeps the books on the user's own computer: no accounts, analytics, telemetry
-or advertising, and Cenango never receives the data. It goes online only for the update check and
-for connectors the user switches on.
+or advertising, and Cenango never receives the data. It goes online only for the update check, for
+connectors the user switches on, and for the one-time Ask Tabby model download from Hugging Face.
 
 - [PRIVACY.md](PRIVACY.md): the privacy policy for the desktop app.
 - [docs/privacy-compliance.md](docs/privacy-compliance.md): GDPR and CCPA / CPRA checklist — what
@@ -119,6 +148,7 @@ crates/backup        encrypted backups, verification, staged restore, schedule
 crates/importer      one-time import from the PostgreSQL web edition
 crates/integrations  Shopify, WooCommerce, PayPal and Stripe connectors
 crates/mcp           the Claude (MCP) connector, tabrix-mcp
+crates/assistant     Ask Tabby: the local AI model, its download and checks
 crates/api-server    HTTP routes, validation, middleware, accounting-server binary
 src-tauri            desktop shell, installer, macOS bundle and MSIX settings
 frontend             React frontend (Vite)
