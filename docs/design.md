@@ -1412,6 +1412,18 @@ recommendations without answering each one individually; revisit any of them on 
   instructions are unchanged (renaming it there could change its answers), and so are the routes, the
   model folder `tallycheck-trained` and its Hugging Face address.
 
+- **D93 Newly trained model** (requested 2026-12-10). The assistant (D86) downloads the training of
+  9 December 2026 (Phi-4-mini-instruct, Q4_K_M, 46 of 46 on `tools/ai/score.py`; the earlier model
+  scored 44, missing US sales tax and claiming back VAT) from the repository
+  `Cenango/tabrix-ai-phi4-mini`, pinned to commit `ef6ade1`, which also holds a Q8_0 copy
+  (`model-q8.gguf`, not offered) and a model card. The tokenizer is unchanged. The new weights have
+  the same size as the old ones, so a model counts as installed only when each file has the
+  checksum note written after its SHA-256 check (`<name>.sha256` in `<data>/models/tallycheck-trained/`).
+  A PC with the earlier model therefore sees the model as not downloaded and an Administrator
+  downloads it again under Settings → AI; a file already there with the expected checksum (the
+  tokenizer) is hashed once and kept, the old weights are replaced in place, and a model still in
+  memory is unloaded once the download finishes. The model folder and id stay `tallycheck-trained`.
+
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check
   (`LoginThrottle::begin`, so parallel guesses stop at 5), keys are per username **and** per side

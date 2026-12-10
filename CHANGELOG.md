@@ -10,6 +10,9 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 ### Changed
 - Copyright holder and publisher: Zen Ventures Group LLC (license, notices, About, installer).
 - The AI assistant is now called Ask Tabby (toolbar button, chat pane, Settings → AI).
+- Ask Tabby uses a newly trained model (D93): it now answers questions on US sales tax, claiming
+  back VAT and bank reconciliation correctly. PCs that already have the earlier model are offered
+  the new one under Settings → AI.
 
 ## [1.1.5] - 2026-12-05
 

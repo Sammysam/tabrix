@@ -42,12 +42,13 @@ impl Model {
     }
 }
 
-/// The model's two files in Tabrix's own public Hugging Face repository, pinned to the commit
+/// The model's two files in Tabrix's own public Hugging Face repository
+/// (`Cenango/tabrix-ai-phi4-mini`), pinned to the commit
 /// that holds exactly these files (a later change to the repository can't swap them; the size and
 /// SHA-256 are checked anyway). Hugging Face redirects each download to its own CDN.
 macro_rules! repo_at {
     () => {
-        "https://huggingface.co/Moahamed/tallycheck-ai-phi4-mini/resolve/b91278ca32f5b79f1462facb79e62d234e0e243c"
+        "https://huggingface.co/Cenango/tabrix-ai-phi4-mini/resolve/ef6ade12c9040b8889544c48b6656ac26ff6b097"
     };
 }
 #[cfg(test)]
@@ -61,8 +62,10 @@ const TOKENIZER_NAME: &str = "tokenizer.json";
 
 /// Tabrix's own model: Microsoft Phi-4-mini-instruct (3.8B, MIT licence) fine-tuned on
 /// Tabrix questions ("Tallycheck_Phi4Mini", Q4_K_M GGUF from Unsloth), with its tokenizer.
-/// Sizes and SHA-256 are those of the files received on 1 December 2026 (uploaded unchanged to the
-/// repository on 2 December 2026).
+/// The weights are the training of 9 December 2026 (46 of 46 on `tools/ai/score.py`), uploaded
+/// unchanged to the repository on 10 December 2026; the tokenizer is the one received on
+/// 1 December 2026. The weights have the same size as the earlier training's, so a PC is told
+/// which one it has by the checksum saved next to each file (`store::installed`), not the size.
 pub const TRAINED: Model = Model {
     id: "tallycheck-trained",
     name: "Ask Tabby",
@@ -75,7 +78,7 @@ pub const TRAINED: Model = Model {
             name: WEIGHTS_NAME,
             url: WEIGHTS_URL,
             size: 2_493_840_224,
-            sha256: "d057d1be650cf8fd30184b0730d386400f4ee2bf61600262e9dd0e86ba2e0854",
+            sha256: "967507fddfcaf4ee1d81a9b92afbe65656923f2cca03b53214a4ca777107db86",
         },
         ModelFile {
             name: TOKENIZER_NAME,

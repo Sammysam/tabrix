@@ -12,13 +12,51 @@ pub fn model_dir(models_root: &Path, model: &Model) -> PathBuf {
     models_root.join(model.id)
 }
 
-/// Every file is present at its expected size. (The SHA-256 is checked when it is downloaded,
-/// and the file is only given its real name after that check.)
+/// Every file is present at its expected size and is the expected file: its SHA-256 is checked
+/// when it is downloaded (the file is only given its real name after that check) and then saved
+/// next to it as `<name>.sha256`. A file without that note, or with another checksum (an earlier
+/// model of the same size), is not this model, so the app offers the download again.
 pub fn installed(dir: &Path, model: &Model) -> bool {
-    model.files.iter().all(|f| {
-        std::fs::metadata(dir.join(f.name))
-            .is_ok_and(|m| m.is_file() && (m.len() == f.size || (f.size == 0 && m.len() > 0)))
-    })
+    model.files.iter().all(|f| verified(dir, f))
+}
+
+fn checksum_note(dir: &Path, file: &ModelFile) -> PathBuf {
+    dir.join(format!("{}.sha256", file.name))
+}
+
+fn verified(dir: &Path, file: &ModelFile) -> bool {
+    let Ok(m) = std::fs::metadata(dir.join(file.name)) else { return false };
+    if !m.is_file() {
+        return false;
+    }
+    if file.size == 0 {
+        // A file without a published size or checksum (local test builds).
+        return m.len() > 0;
+    }
+    m.len() == file.size && std::fs::read_to_string(checksum_note(dir, file)).is_ok_and(|s| s.trim() == file.sha256)
+}
+
+fn sha256_of(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// A file already in the folder at the right size but without its checksum note (downloaded
+/// before the notes existed): hashed once, and kept with a note if it is the expected file.
+async fn adopt(dir: &Path, file: &ModelFile) -> bool {
+    let path = dir.join(file.name);
+    let Ok(Ok(hash)) = tokio::task::spawn_blocking(move || sha256_of(&path)).await else { return false };
+    hash == file.sha256 && tokio::fs::write(checksum_note(dir, file), file.sha256).await.is_ok()
 }
 
 /// Shared with the status endpoint while a download runs.
@@ -49,11 +87,19 @@ pub async fn download(dir: &Path, model: &Model, progress: &Progress) -> Result<
                     .to_string(),
             ));
         }
-        if std::fs::metadata(&target).is_ok_and(|m| m.len() == file.size) {
+        if verified(dir, file)
+            || (std::fs::metadata(&target).is_ok_and(|m| m.len() == file.size) && adopt(dir, file).await)
+        {
             progress.received.fetch_add(file.size, Ordering::Relaxed);
             continue;
         }
+        // An older file of the same name is replaced; its note goes first, so an interrupted
+        // download never leaves a note for a file that isn't there.
+        let _ = tokio::fs::remove_file(checksum_note(dir, file)).await;
         fetch(&client, file, &target, progress).await?;
+        tokio::fs::write(checksum_note(dir, file), file.sha256)
+            .await
+            .map_err(|e| Error::Download(format!("cannot save the checksum of {}: {e}", file.name)))?;
     }
     Ok(())
 }
@@ -128,5 +174,45 @@ mod tests {
         remove(&dir).expect("remove");
         assert!(!dir.exists());
         remove(&dir).expect("removing twice is fine");
+    }
+
+    // sha256("hello")
+    const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    const SMALL: Model = Model {
+        id: "small",
+        name: "Small",
+        label: "",
+        note: "",
+        memory_gb: 0.0,
+        license: "MIT",
+        files: &[ModelFile { name: "w.bin", url: "http://127.0.0.1:9/w.bin", size: 5, sha256: HELLO }],
+    };
+
+    #[test]
+    fn a_file_of_the_right_size_is_installed_only_with_its_checksum() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path();
+        std::fs::write(dir.join("w.bin"), b"hello").expect("write");
+        assert!(!installed(dir, &SMALL), "no checksum note: downloaded before notes, or another model");
+        std::fs::write(dir.join("w.bin.sha256"), "d057d1be").expect("write");
+        assert!(!installed(dir, &SMALL), "the note of another model");
+        std::fs::write(dir.join("w.bin.sha256"), HELLO).expect("write");
+        assert!(installed(dir, &SMALL));
+    }
+
+    #[tokio::test]
+    async fn download_keeps_a_matching_file_and_replaces_another_of_the_same_size() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let dir = tmp.path();
+        // The expected file without its note: hashed, kept, no download (the address is unreachable).
+        std::fs::write(dir.join("w.bin"), b"hello").expect("write");
+        download(dir, &SMALL, &Progress::default()).await.expect("kept without downloading");
+        assert!(installed(dir, &SMALL));
+        // Another file of the same size (an earlier model): it must be downloaded again.
+        std::fs::write(dir.join("w.bin"), b"howdy").expect("write");
+        std::fs::remove_file(dir.join("w.bin.sha256")).expect("rm");
+        assert!(download(dir, &SMALL, &Progress::default()).await.is_err(), "tries to download");
+        assert!(!installed(dir, &SMALL));
+        assert!(!dir.join("w.bin.sha256").exists());
     }
 }

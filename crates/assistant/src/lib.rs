@@ -286,7 +286,15 @@ impl Assistant {
             let mut slot = me.slot();
             slot.running = None;
             match result {
-                Ok(()) => tracing::info!(model = model.id, "AI model downloaded"),
+                Ok(()) => {
+                    tracing::info!(model = model.id, "AI model downloaded");
+                    // An earlier model of the same id may still be in memory: the next question
+                    // loads the new one. (If an answer is being written, it is unloaded when the
+                    // app restarts.)
+                    if let Ok(mut engine) = me.engine.try_lock() {
+                        *engine = None;
+                    }
+                }
                 Err(Error::Cancelled) => {}
                 Err(e) => {
                     tracing::warn!(error = %e, "AI model download failed");
