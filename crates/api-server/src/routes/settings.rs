@@ -4,9 +4,10 @@
 
 use crate::body::JsonBody;
 use crate::extract::{perm, Authorized, Books, CurrentUser};
+use crate::middleware::AuditDetail;
 use crate::validate;
 use app_core::AppResult;
-use axum::Json;
+use axum::{Extension, Json};
 use database::settings::{self, SettingsMap};
 
 pub async fn find_all(Books(state): Books, user: CurrentUser) -> AppResult<Json<SettingsMap>> {
@@ -30,10 +31,15 @@ pub async fn update(
     Books(state): Books,
     auth: Authorized<perm::Settings>,
     body: JsonBody,
-) -> AppResult<Json<SettingsMap>> {
+) -> AppResult<(Extension<AuditDetail>, Json<SettingsMap>)> {
     let entries = validate::update_settings(body.object())?;
+    let before = settings::find_all(&state.db).await?;
     let mut tx = state.db.begin().await?;
+    let mut changed = Vec::new();
     for (key, value) in &entries {
+        if before.get(key.as_str()).map(|v| v.as_str()) != Some(value.trim()) {
+            changed.push(key.clone());
+        }
         settings::upsert(&mut tx, key, value.trim()).await?;
     }
     tx.commit().await?;
@@ -46,5 +52,7 @@ pub async fn update(
             auth::directory::rename_company(&state.directory, &state.company_id, name).await?;
         }
     }
-    Ok(Json(visible_to(&auth.current, settings::find_all(&state.db).await?)))
+    // D99: the activity log names the settings changed (never their values).
+    let detail = AuditDetail(audit::settings_detail(&changed));
+    Ok((Extension(detail), Json(visible_to(&auth.current, settings::find_all(&state.db).await?))))
 }

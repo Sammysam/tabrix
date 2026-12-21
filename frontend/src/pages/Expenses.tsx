@@ -13,6 +13,7 @@ import { toast } from '../lib/toast';
 import TxnLink from '../components/TxnLink';
 import ActionMenu from '../components/ActionMenu';
 import { askConfirm } from '../lib/confirm';
+import { reversalWhen } from '../lib/reversalDate';
 
 interface Expense { id: string; expenseNumber: string; date: string; description: string; amount: number; status: string; expenseAccountId?: string; paymentAccountId?: string }
 
@@ -61,8 +62,8 @@ export default function Expenses() {
     }
   };
 
-  const action = async (id: string, ep: string, number?: string) => {
-    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this expense'}? Its ledger entry is reversed.`))) return;
+  const action = async (id: string, ep: string, number?: string, date?: string) => {
+    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this expense'}? Its ledger entry is reversed ${await reversalWhen(date)}.`))) return;
     try {
       await api.post(`/expenses/${id}/${ep}`);
       toast(ep === 'post' ? 'Expense posted to the books' : 'Expense voided');
@@ -145,7 +146,7 @@ export default function Expenses() {
         { header: '',            accessor: (r) => (
           <ActionMenu items={[
             ...(r.status === 'DRAFT' ? [{ label: 'Post', onSelect: () => action(r.id, 'post') }] : []),
-            ...(r.status === 'POSTED' ? [{ label: 'Void', onSelect: () => action(r.id, 'void', r.expenseNumber), danger: true }] : []),
+            ...(r.status === 'POSTED' ? [{ label: 'Void', onSelect: () => action(r.id, 'void', r.expenseNumber, r.date), danger: true }] : []),
           ]} />
         )},
       ]} />

@@ -289,7 +289,10 @@ function ItemDialog({ item, accounts, onClose, onSaved }: { item: Item | null; a
 
 function AdjustDialog({ item, accounts, onClose, onSaved }: { item: Item; accounts: Account[]; onClose: () => void; onSaved: () => void }) {
   const control = useControlAccounts();
-  const usable = notControl(accounts, control).filter((a) => a.isActive && !a.currency && a.id !== item.inventoryAccountId);
+  // The other side of a count: an expense (losses, cost of goods) or equity (opening stock);
+  // never the bank, payroll, revenue or a liability.
+  const usable = notControl(accounts, control).filter((a) => a.isActive && !a.currency && a.id !== item.inventoryAccountId
+    && ((a.type === 'EXPENSE' && !isPayroll(a)) || a.type === 'EQUITY'));
   const [date, setDate] = useState(todayIso());
   const [counted, setCounted] = useState('');
   const [unitCost, setUnitCost] = useState(item.averageCost != null ? String(item.averageCost) : item.purchaseCost != null ? String(item.purchaseCost) : '');

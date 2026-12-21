@@ -557,6 +557,8 @@ pub fn detail_with_amount(body: &Value, home_symbol: &str, home_currency: &str) 
         Some(Value::Number(n)) => Some(n.to_string()),
         _ => None,
     });
+    // A journal entry has no total of its own: its amount is the sum of its debits.
+    let amount = amount.or_else(|| entry_total(obj.get("lines")?));
     let amount = amount.and_then(|a| group_thousands(&a)).map(|a| {
         match obj.get("currency").and_then(Value::as_str).filter(|c| !c.is_empty() && *c != home_currency) {
             Some(code) => format!("{code} {a}"),
@@ -569,6 +571,54 @@ pub fn detail_with_amount(body: &Value, home_symbol: &str, home_currency: &str) 
         (None, Some(a)) => Some(a),
         (None, None) => None,
     }
+}
+
+/// The sum of a journal entry's line debits ("100.00" texts), as decimal text; exact cents.
+fn entry_total(lines: &Value) -> Option<String> {
+    let mut cents: i64 = 0;
+    let mut any = false;
+    for line in lines.as_array()? {
+        let Some(debit) = line.get("debit").and_then(Value::as_str) else { continue };
+        let (whole, frac) = debit.split_once('.').unwrap_or((debit, ""));
+        let mut frac = frac.to_string();
+        frac.truncate(2);
+        while frac.len() < 2 {
+            frac.push('0');
+        }
+        let c = whole.parse::<i64>().ok()?.checked_mul(100)?.checked_add(frac.parse::<i64>().ok()?)?;
+        cents = cents.checked_add(c)?;
+        any = true;
+    }
+    (any && cents > 0).then(|| format!("{}.{:02}", cents / 100, cents % 100))
+}
+
+/// D99: the settings a save changed, in words ("Company name, Region currency symbol"); never
+/// their values. At most five are named, then "and N more".
+pub fn settings_detail(keys: &[String]) -> String {
+    if keys.is_empty() {
+        return "No changes".into();
+    }
+    let words = |key: &str| {
+        let mut out = String::new();
+        for ch in key.chars() {
+            match ch {
+                '.' | '_' => out.push(' '),
+                c if c.is_ascii_uppercase() => {
+                    out.push(' ');
+                    out.push(c.to_ascii_lowercase());
+                }
+                c => out.push(c),
+            }
+        }
+        let mut chars = out.trim().chars();
+        chars.next().map(|f| f.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
+    };
+    let named: Vec<String> = keys.iter().take(5).map(|k| words(k)).collect();
+    let mut text = named.join(", ");
+    if keys.len() > 5 {
+        text.push_str(&format!(" and {} more", keys.len() - 5));
+    }
+    text
 }
 
 /// "1200.5" → "1,200.50"; "-15" → "-15.00". Decimal text only, never through a float.

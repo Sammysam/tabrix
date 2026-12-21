@@ -18,6 +18,7 @@ import { nextAfter, type Schedule } from '../lib/recurring';
 import { toast } from '../lib/toast';
 import { fmtDate } from '../lib/region';
 import { askConfirm } from '../lib/confirm';
+import { reversalWhen } from '../lib/reversalDate';
 import Dialog from '../components/desktop/Dialog';
 import MoneySummary from '../components/MoneySummary';
 import PeriodPicker from '../components/PeriodPicker';
@@ -227,9 +228,9 @@ export default function Invoices() {
     load();
   };
 
-  const action = async (id: string, ep: string) => {
+  const action = async (id: string, ep: string, number?: string, date?: string) => {
     // Voiding asks first, as bills, expenses and payments do (D97: the reversal's date).
-    if (ep === 'void' && !(await askConfirm("Void this invoice? Its ledger entry is reversed on the invoice's own date (today if that date is locked)."))) return;
+    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this invoice'}? Its ledger entry is reversed ${await reversalWhen(date)}.`))) return;
     try {
       await api.post(`/invoices/${id}/${ep}`);
       toast(ep === 'post' ? 'Invoice posted to the books' : ep === 'void' ? 'Invoice voided' : 'Done');
@@ -567,7 +568,7 @@ export default function Invoices() {
                 ...(r.status !== 'VOID' ? [{ label: 'Make recurring', onSelect: () => { setRecurringFrom(r); window.scrollTo(0, 0); } }] : []),
                 ...(r.status === 'DRAFT'  ? [{ label: 'Post',   onSelect: () => action(r.id, 'post') }] : []),
                 ...(r.status === 'POSTED' ? [{ label: 'Receive payment', onSelect: () => navigate(`/payments?invoice=${r.id}`) }] : []),
-                ...(r.status === 'POSTED' ? [{ label: 'Void',   onSelect: () => action(r.id, 'void'), danger: true }] : []),
+                ...(r.status === 'POSTED' ? [{ label: 'Void',   onSelect: () => action(r.id, 'void', r.invoiceNumber, r.date), danger: true }] : []),
                 ...(r.status === 'DRAFT' && user?.role === 'Admin' ? [{ label: 'Delete', onSelect: () => remove(r), danger: true }] : []),
               ]} />
             )},

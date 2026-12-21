@@ -8712,6 +8712,33 @@ async fn the_activity_log_names_the_document_amount_and_what_was_done() -> TestR
         ],
         "{rows:?}"
     );
+
+    // A journal entry carries its amount; a settings save names what changed, never values.
+    let cash =
+        accounts.body.as_array().and_then(|a| a.iter().find(|x| x["code"] == "1000")).ok_or("1000")?["id"].clone();
+    let je = app
+        .call(
+            Method::POST,
+            "/api/ledger/entries",
+            Some(&admin),
+            Some(json!({"date": "2026-04-16", "description": "Cash sale",
+                "lines": [{"accountId": cash, "debit": 350.25, "credit": 0},
+                          {"accountId": revenue, "debit": 0, "credit": 350.25}]})),
+        )
+        .await?;
+    assert_eq!(je.status, StatusCode::CREATED, "{}", je.body);
+    app.call(
+        Method::PATCH,
+        "/api/settings",
+        Some(&admin),
+        Some(json!({"company.name": "Test Co", "region.currency": "USD"})),
+    )
+    .await?;
+    let log = app.call(Method::GET, "/api/audit-logs?limit=2", Some(&admin), None).await?;
+    let data = log.body["data"].as_array().ok_or("data")?;
+    assert_eq!(data[0]["detail"], json!("Company name"), "{}", log.body);
+    let je_number = je.body["entryNumber"].as_str().ok_or("entryNumber")?;
+    assert_eq!(data[1]["detail"], json!(format!("{je_number} · $350.25")), "{}", log.body);
     Ok(())
 }
 
@@ -8785,9 +8812,19 @@ async fn a_sale_is_costed_at_the_average_on_its_own_date() -> TestResult {
     assert_eq!(
         late["stockNote"],
         json!(
-            "1 sale dated after this keeps the cost it was posted with; this stock is costed into sales from now on."
+            "1 sale dated after this keeps the cost it was posted with; this stock is costed into sales from now on. \
+             To recost it, return that invoice to draft and post it again while its period is open."
         )
     );
+    // The note's advice works: back to draft and posted again, the sale is costed at the
+    // 15 October average with the late purchase in it, (10 × 500 + 10 × 650) ÷ 20 = 575.
+    let unpost = app.call(Method::POST, &format!("/api/invoices/{inv_id}/unpost"), Some(&admin), None).await?;
+    assert!(unpost.status.is_success(), "{}", unpost.body);
+    let p = app.call(Method::POST, &format!("/api/invoices/{inv_id}/post"), Some(&admin), None).await?;
+    assert_eq!(p.status, StatusCode::CREATED, "{}", p.body);
+    let tb = app.call(Method::GET, "/api/ledger/trial-balance", Some(&admin), None).await?;
+    let cogs = tb.body.as_array().and_then(|r| r.iter().find(|x| x["account"]["code"] == "5000")).ok_or("5000")?;
+    assert_eq!(cogs["balance"], json!(2300), "4 × 575");
     // A count adding stock dated after every sale has no note.
     let adjust = format!("/api/items/{tea_id}/adjust");
     let r = app

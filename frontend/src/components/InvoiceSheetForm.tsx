@@ -119,8 +119,10 @@ export default function InvoiceSheetForm({ customers, accounts, settings, initia
   const [billToAddress, setBillToAddress] = useState<string>(initial?.billToAddress ?? initial?.customer?.address ?? '');
   const [poNumber, setPoNumber] = useState<string>(initial?.poNumber ?? '');
   const [date, setDate] = useState<string>(initial?.date ?? today());
-  const [dueDate, setDueDate] = useState<string>((estimate ? initial?.expiryDate : initial?.dueDate) ?? '');
-  const [terms, setTerms] = useState<string>(initial?.paymentTerms ?? '');
+  // A new invoice is due in 30 days (Net 30), like a new bill; a saved one keeps its own terms.
+  const fresh = !estimate && !initial;
+  const [dueDate, setDueDate] = useState<string>((estimate ? initial?.expiryDate : initial?.dueDate) ?? (fresh ? addDays(initial?.date ?? today(), 30) : ''));
+  const [terms, setTerms] = useState<string>(initial?.paymentTerms ?? (fresh ? 'NET_30' : ''));
   const fallbackAccount = defaultAccountId(accounts);
   const [lines, setLines] = useState<SheetLine[]>(
     initial?.lines?.length

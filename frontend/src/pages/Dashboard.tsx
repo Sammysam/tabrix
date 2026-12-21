@@ -25,7 +25,7 @@ import { CHART } from '../lib/charts';
 type Icon = ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
 interface Metric { label: string; value: number; note: string; icon: Icon; tone: string }
 interface Month { label: string; revenue: number; expenses: number }
-interface Aging { total: number; overdue: number; overdueCount: number; buckets: { total: number; count: number }[] }
+interface Aging { total: number; upcoming: number; overdue: number; overdueCount: number; buckets: { total: number; count: number }[] }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Questions offered on the dashboard's Ask Tabby box. */
@@ -37,7 +37,7 @@ const fmt = (v: number) =>
 const isoDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-type Bucket = { total?: number; items?: unknown[] };
+type Bucket = { total?: number; items?: { date?: string; amount?: number }[] };
 type BsLine = { account: { id: string; code: string; name: string; type: string; subtype?: string | null; isActive?: boolean }; balance: number };
 type PlLine = { account: { id: string; code: string; name: string }; balance: number };
 interface TopCustomer { name: string; customerId: string | null; invoices: number; total: number }
@@ -49,12 +49,16 @@ const AGE_BUCKETS = [
   { key: 'days90plus', label: '90+' },
 ];
 
-function agingOf(data: Record<string, unknown>): Aging {
+/** `upcoming`: documents dated after today (they sit in "not due"); the dashboard's cards stop
+ *  at today like its cash and expense figures, so they are left out of the card's total. */
+function agingOf(data: Record<string, unknown>, today: string): Aging {
   const bucket = (k: string) => (data?.[k] ?? {}) as Bucket;
+  const upcoming = AGE_BUCKETS.flatMap((b) => bucket(b.key).items ?? [])
+    .filter((i) => (i.date ?? '') > today).reduce((s, i) => s + Number(i.amount ?? 0), 0);
   const overdue = OVERDUE_BUCKETS.reduce((s, k) => s + Number(bucket(k).total ?? 0), 0);
   const overdueCount = OVERDUE_BUCKETS.reduce((s, k) => s + (bucket(k).items?.length ?? 0), 0);
   const buckets = AGE_BUCKETS.map((b) => ({ total: Number(bucket(b.key).total ?? 0), count: bucket(b.key).items?.length ?? 0 }));
-  return { total: Number(data?.grandTotal ?? 0), overdue, overdueCount, buckets };
+  return { total: Number(data?.grandTotal ?? 0), upcoming, overdue, overdueCount, buckets };
 }
 
 /** A titled group box, the desktop way of framing a block of information. */
@@ -131,8 +135,8 @@ export default function Dashboard() {
         setTop(sales?.data ?? null);
         const revenue = Number(pl.data.totalRevenue ?? 0);
         const net = Number(pl.data.netIncome ?? 0);
-        const arA = agingOf(arRes.data);
-        const apA = agingOf(apRes.data);
+        const arA = agingOf(arRes.data, today);
+        const apA = agingOf(apRes.data, today);
         setAr(arA);
         setAp(apA);
         setMetrics([
@@ -144,8 +148,8 @@ export default function Dashboard() {
             value: ((bs.data.assets ?? []) as BsLine[]).filter((l) => isMoney(l.account)).reduce((t, l) => t + Number(l.balance ?? 0), 0),
             note: 'In your bank and cash accounts today', icon: Landmark, tone: 'text-violet-600',
           },
-          { label: 'Receivables (AR)', value: arA.total, note: 'Customers owe you', icon: ArrowDownRight, tone: 'text-amber-600' },
-          { label: 'Payables (AP)', value: apA.total, note: 'You owe vendors', icon: ArrowUpRight, tone: 'text-orange-600' },
+          { label: 'Receivables (AR)', value: arA.total - arA.upcoming, note: arA.upcoming ? `Customers owe you today; ${fmt(arA.upcoming)} more on later-dated invoices` : 'Customers owe you', icon: ArrowDownRight, tone: 'text-amber-600' },
+          { label: 'Payables (AP)', value: apA.total - apA.upcoming, note: apA.upcoming ? `You owe vendors today; ${fmt(apA.upcoming)} more on later-dated bills` : 'You owe vendors', icon: ArrowUpRight, tone: 'text-orange-600' },
         ]);
         setMonths(monthly.map((r, i) => {
           const rev = Number(r.data.totalRevenue ?? 0);

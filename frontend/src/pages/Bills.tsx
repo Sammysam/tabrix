@@ -5,6 +5,7 @@ import { useCommand } from '../lib/commands';
 import Table from '../components/Table';
 import ActionMenu from '../components/ActionMenu';
 import { askConfirm } from '../lib/confirm';
+import { reversalWhen } from '../lib/reversalDate';
 import StatusBadge from '../components/StatusBadge';
 import MoneySummary from '../components/MoneySummary';
 import { docStatusLabel, docStatusTone } from '../lib/docStatus';
@@ -13,7 +14,7 @@ import { money, moneyIn } from '../lib/money';
 import CurrencyPicker from '../components/CurrencyPicker';
 import { fmtDate, region, todayIso } from '../lib/region';
 import Dialog from '../components/desktop/Dialog';
-import { freeExpenseCode, isPayable, isSpending, suggested } from '../lib/accountChoices';
+import { freeExpenseCode, isMoney, isPayable, isSpending, suggested } from '../lib/accountChoices';
 import { toast } from '../lib/toast';
 import { useNavigate } from 'react-router-dom';
 import { lineCodes, summarize, useTaxCodes } from '../lib/taxes';
@@ -141,8 +142,8 @@ export default function Bills() {
   };
 
   const navigate = useNavigate();
-  const action = async (id: string, ep: string, number?: string) => {
-    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this bill'}? Its ledger entry is reversed.`))) return;
+  const action = async (id: string, ep: string, number?: string, date?: string) => {
+    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this bill'}? Its ledger entry is reversed ${await reversalWhen(date)}.`))) return;
     try {
       const { data: done } = await api.post(`/bills/${id}/${ep}`);
       toast(ep === 'post' ? 'Bill posted to the books' : ep === 'void' ? 'Bill voided' : 'Done');
@@ -208,7 +209,7 @@ export default function Bills() {
                     {showAllAccounts || isStock(line.itemId)
                       ? LINE_GROUPS.map(([type, label]) => (
                         <optgroup key={type} label={label}>
-                          {notControl(accounts, control, line.accountId).filter((a) => a.type === type).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
+                          {notControl(accounts, control, line.accountId).filter((a) => a.type === type && (!isMoney(a) || a.id === line.accountId)).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
                         </optgroup>
                       ))
                       : suggested(notControl(accounts, control, line.accountId), isSpending, line.accountId).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
@@ -226,7 +227,7 @@ export default function Bills() {
                 <button type="button" className="btn-link" onClick={() => setForm({ ...form, lines: [...form.lines, emptyLine()] })}>+ Add line</button>
                 <label className="flex items-center gap-1.5 text-xs text-gray-600">
                   <input type="checkbox" checked={showAllAccounts} onChange={(e) => setShowAllAccounts(e.target.checked)} />
-                  Show all accounts (assets, liabilities, payroll)
+                  Show all accounts (assets, liabilities, payroll; not bank or cash)
                 </label>
               </div>
               <label className="text-xs font-medium text-gray-600 block mt-3" style={{ maxWidth: 520 }}>
@@ -287,7 +288,7 @@ export default function Bills() {
           <ActionMenu items={[
             ...(r.status === 'DRAFT'  ? [{ label: 'Post', onSelect: () => action(r.id, 'post') }] : []),
             ...(r.status === 'POSTED' ? [{ label: 'Pay bill', onSelect: () => navigate(`/payments?bill=${r.id}`) }] : []),
-            ...(r.status === 'POSTED' ? [{ label: 'Void', onSelect: () => action(r.id, 'void', r.billNumber), danger: true }] : []),
+            ...(r.status === 'POSTED' ? [{ label: 'Void', onSelect: () => action(r.id, 'void', r.billNumber, r.date), danger: true }] : []),
           ]} />
         )},
       ]} />

@@ -1184,7 +1184,7 @@ recommendations without answering each one individually; revisit any of them on 
   accounts leave out 10xx accounts whose subtype says otherwise and add any `bank` account. The
   trial balance shows each account's net balance as of a date and can hide empty accounts; the
   balance sheet puts the profit to date inside total equity and hides empty accounts unless asked.
-  A new bill is due 30 days after its date unless changed. A US company's employee form leaves out
+  A new bill (and since 1.1.7 a new invoice, Net 30) is due 30 days after its date unless changed. A US company's employee form leaves out
   EPF / NIC and calls contract labour "Contractor (not on payroll)". "Paid from" on expenses and
   pay runs and the reconciliation account list offer bank and cash accounts only. Smaller: the
   sign-in tagline, "Invoiced" on converted estimates, statement dates in the company style, and
@@ -1619,7 +1619,7 @@ recommendations without answering each one individually; revisit any of them on 
   (was "Created …"), copying "Copied an invoice to a new draft", a revaluation "Revalued a
   foreign-currency account" (was "Created an account"). Refused requests are never logged; setting
   an invoice to the status it already has is now refused (400 "Invoice is already POSTED") instead
-  of a 200 that changed nothing and was logged. The Admin Centre's latest activity shows the
+  of a 200 that changed nothing and was logged. A journal entry's detail is its number and the sum of its debits; a settings save names the settings it changed, never their values (`audit::settings_detail`, passed to the log as a response extension `AuditDetail`). The Admin Centre's latest activity shows the
   detail too. Entries written before keep their text. The reference's wording for every other
   path is unchanged (the differential test skips the three changed paths).
 - **D100 Average cost on the sale's own date** (requested 2026-12-20 after the same review: a sale
@@ -1632,7 +1632,9 @@ recommendations without answering each one individually; revisit any of them on 
   date than are taken out, the current average is used. Posted costs never change: a purchase or
   count entered later but dated before sales already posted leaves their cost as it was; posting
   such a bill or adding stock by adjustment answers `stockNote` ("1 sale dated after this keeps
-  the cost it was posted with; …", `stock::later_sales`), shown on screen after posting. This
+  the cost it was posted with; … To recost it, return that invoice to draft and post it again while
+  its period is open.", `stock::later_sales`), shown on screen after posting; unposting returns the
+  stock at its posted cost and posting again costs it on its own date. This
   replaces "posting takes stock out at average cost" in D38.
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed

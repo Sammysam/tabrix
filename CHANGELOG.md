@@ -7,6 +7,20 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Bill lines with "Show all accounts" no longer offer bank and cash accounts, and a stock
+  adjustment offers only expense and equity accounts (not the bank, payroll, revenue or a
+  liability).
+- The dashboard's Receivables and Payables cards stop at today like its other figures; invoices
+  and bills dated later are named under the card instead of counted in it.
+- The activity log shows a journal entry's amount and, for a settings save, which settings
+  changed (their names, never their values).
+- Voiding a bill, an expense or an invoice says the exact date the reversal takes: the
+  document's own date, or today when that date is in the locked period.
+- A new invoice is due in 30 days (Net 30), like a new bill; the terms can be changed as before.
+- The note after posting stock dated before sales already posted says how to recost those sales:
+  return the invoices to draft and post them again while their period is open.
+
 ## [1.1.6] - 2026-12-21
 
 ### Added

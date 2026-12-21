@@ -530,7 +530,11 @@ pub async fn later_sales(conn: &mut SqliteConnection, items: &[String], date: &s
 pub fn later_sales_note(count: i64) -> Option<String> {
     (count > 0).then(|| {
         format!(
-            "{count} sale{s} dated after this keep{v} the cost {it} {was} posted with; this stock is costed into sales from now on.",
+            "{count} sale{s} dated after this keep{v} the cost {it} {was} posted with; this stock is costed into sales from now on. \
+             To recost {it2}, return {inv} to draft and post {it2} again while {its} period is open.",
+            it2 = if count == 1 { "it" } else { "them" },
+            inv = if count == 1 { "that invoice" } else { "those invoices" },
+            its = if count == 1 { "its" } else { "their" },
             s = if count == 1 { "" } else { "s" },
             v = if count == 1 { "s" } else { "" },
             it = if count == 1 { "it" } else { "they" },

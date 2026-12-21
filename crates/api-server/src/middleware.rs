@@ -202,7 +202,10 @@ pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) 
     let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
     // D99: the document's number and amount, in the company's currency.
     let (symbol, currency) = home_currency(&state).await;
-    let detail = parsed.as_ref().and_then(|v| audit::detail_with_amount(v, &symbol, &currency));
+    let detail = match parts.extensions.get::<AuditDetail>() {
+        Some(AuditDetail(text)) => Some(text.clone()),
+        None => parsed.as_ref().and_then(|v| audit::detail_with_amount(v, &symbol, &currency)),
+    };
     let path = path_and_query.split('?').next().unwrap_or_default().to_string();
     audit::record(
         &state.db,
@@ -223,6 +226,11 @@ pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) 
     .await;
     Response::from_parts(parts, Body::from(bytes))
 }
+
+/// A handler's own detail for the activity log, when the response body can't say what was done
+/// (a settings save answers every setting). Carried as a response extension, never sent.
+#[derive(Clone)]
+pub struct AuditDetail(pub String);
 
 /// The company's currency symbol and code for the activity log (blank when not set).
 async fn home_currency(state: &AppState) -> (String, String) {

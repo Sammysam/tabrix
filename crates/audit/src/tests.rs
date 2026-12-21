@@ -125,3 +125,20 @@ fn d99_details_carry_the_number_and_amount() {
     assert_eq!(d(json!({"name": "Ann", "amount": "-15"})).as_deref(), Some("Ann · $-15.00"));
     assert_eq!(d(json!({"ok": true})), None);
 }
+
+#[test]
+fn d99_journal_entries_and_settings_say_what_changed() {
+    use serde_json::json;
+    let d = |v: serde_json::Value| detail_with_amount(&v, "$", "USD");
+    let entry = json!({"entryNumber": "JE-000004", "lines": [
+        {"debit": "1000.50", "credit": "0.00"}, {"debit": "200.00", "credit": "0.00"},
+        {"debit": "0.00", "credit": "1200.50"}]});
+    assert_eq!(d(entry).as_deref(), Some("JE-000004 · $1,200.50"));
+    assert_eq!(
+        settings_detail(&["company.name".into(), "region.currencySymbol".into()]),
+        "Company name, Region currency symbol"
+    );
+    let many: Vec<String> = (0..7).map(|i| format!("company.k{i}")).collect();
+    assert!(settings_detail(&many).ends_with(" and 2 more"));
+    assert_eq!(settings_detail(&[]), "No changes");
+}
