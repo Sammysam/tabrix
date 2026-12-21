@@ -15,6 +15,7 @@ import TxnLink from '../components/TxnLink';
 import ActionMenu from '../components/ActionMenu';
 import SummaryCards, { readAllPages, type SummaryCard } from '../components/SummaryCards';
 import { periodRange } from '../components/PeriodPicker';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 interface Payment {
   id: string; paymentNumber: string; type: string; date: string; amount: number; paymentMethod: string; status: string;
@@ -47,6 +48,7 @@ export default function Payments() {
   const limit = 10;
 
   const [accounts, setAccounts] = useState<any[]>([]);
+  const control = useControlAccounts();
   const [invoices, setInvoices] = useState<any[]>([]);
   const [bills, setBills] = useState<any[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -73,7 +75,8 @@ export default function Payments() {
   // Money accounts only: cash and bank (10xx) or accounts named or typed as bank / cash.
   const bankAccounts = accounts.filter((a) => a.type === 'ASSET' && a.isActive !== false
     && (String(a.code).startsWith('10') || /bank|cash|petty|paypal|stripe|clearing/i.test(`${a.name} ${a.subtype ?? ''}`)));
-  const liabilities = accounts.filter((a) => a.type === 'LIABILITY' && !a.currency);
+  // D98: Accounts Payable is paid through its bills, so it is not listed here.
+  const liabilities = notControl(accounts, control, form.payableAccountId).filter((a) => a.type === 'LIABILITY' && !a.currency);
   // D34: a payable account paid from a USD account is entered in USD at the day's rate.
   const bankCurrency: string = accounts.find((a) => a.id === form.paymentAccountId)?.currency ?? '';
   const docCurrency: string = isAccount ? bankCurrency : chosenDoc?.currency ?? '';
@@ -374,7 +377,7 @@ export default function Payments() {
             Void <strong>{voiding.paymentNumber}</strong> for <strong>{fmt(voiding.amount)}</strong>?
           </p>
           <ul className="mt-2 text-sm text-gray-600 list-disc pl-5 space-y-0.5">
-            <li>A reversing entry dated today is posted to the ledger.</li>
+            <li>A reversing entry is posted to the ledger on the date of the payment (today if that date is locked).</li>
             <li>The {voiding.type === 'AR' ? 'invoice' : 'bill'} it paid is owed again.</li>
             <li>The payment stays on this list, marked VOID. This cannot be undone.</li>
           </ul>

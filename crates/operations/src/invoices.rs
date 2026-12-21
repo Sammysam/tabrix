@@ -765,6 +765,12 @@ pub(crate) async fn post_in(tx: &mut Tx, id: &str, scope: &Scope) -> AppResult<I
             "Choose a revenue account for every line before posting — {missing} still blank"
         )));
     }
+    // D98: revenue lines never post to Receivables, a payable or counted stock.
+    for l in &inv.lines {
+        if let Some(account) = &l.account_id {
+            crate::control::refuse_id(tx, account).await?;
+        }
+    }
     let ar = ledger::accounts::find_by_code(tx, "1100").await?;
     // In the home currency (D30): each line's net and each tax part converted at the rate.
     let figures = booked(tx, &inv).await?;
@@ -856,7 +862,7 @@ async fn unpost_in(tx: &mut Tx, id: &str, scope: &Scope, today: &str) -> AppResu
     let before = inv.clone();
     if let Some(je) = inv.journal_entry_id.take() {
         let reversal = entries::reverse(tx, &je, today).await?;
-        crate::stock::undo_source(tx, "INVOICE", "INVOICE_REVERSAL", id, today, &reversal.id).await?;
+        crate::stock::undo_source(tx, "INVOICE", "INVOICE_REVERSAL", id, &reversal.date, &reversal.id).await?;
     }
     inv.status = DRAFT.into();
     save_header(tx, &before, &inv).await?;
@@ -880,7 +886,7 @@ pub(crate) async fn void_in(tx: &mut Tx, id: &str, scope: &Scope, today: &str) -
     let before = inv.clone();
     if let Some(je) = &inv.journal_entry_id {
         let reversal = entries::reverse(tx, je, today).await?;
-        crate::stock::undo_source(tx, "INVOICE", "INVOICE_REVERSAL", id, today, &reversal.id).await?;
+        crate::stock::undo_source(tx, "INVOICE", "INVOICE_REVERSAL", id, &reversal.date, &reversal.id).await?;
     }
     inv.status = VOID.into();
     save_header(tx, &before, &inv).await?;
@@ -912,8 +918,10 @@ pub async fn void(db: &Db, id: &str, scope: &Scope, today: &str) -> AppResult<In
 pub async fn change_status(db: &Db, id: &str, target: &str, scope: &Scope, today: &str) -> AppResult<Invoice> {
     let mut tx = db.begin().await?;
     let inv = find_one(&mut tx, id, scope).await?;
+    // D99: setting the status it already has changes nothing, so it is refused like a second
+    // post or void (the reference answered 200, and the activity log recorded a change).
     let out = if inv.status == target {
-        inv
+        return Err(AppError::bad_request(format!("Invoice is already {target}")));
     } else if target == PAID {
         return Err(AppError::bad_request(
             "PAID follows the money — record the payment on the Payments page and the invoice marks itself paid",

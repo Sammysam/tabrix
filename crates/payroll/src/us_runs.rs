@@ -11,7 +11,7 @@
 //!   Cr 2360 section 125, Cr 2370 state income tax withheld.
 //! - pay: Dr 2200, Cr the bank / cash account (net pay).
 //! - remit: Dr the payable, Cr the bank. A Form 941 deposit clears 2300 + 2310 + 2320 at once.
-//! - void: reverses every entry (deposits, payment, posting), dated today.
+//! - void: reverses every entry (deposits, payment, posting), each on its own date or today when locked (D97).
 //!
 //! Year-to-date wages for the wage-base limits are the employee's lines on other POSTED / PAID
 //! runs paid in the same calendar year; they are worked out again when the run is posted.
@@ -1967,7 +1967,7 @@ pub async fn remit(db: &Db, run_id: &str, r: Remit, by: &Actor) -> AppResult<Val
     Ok(out)
 }
 
-/// Reverses every entry the run made (tax payments, net pay, posting), dated today.
+/// Reverses every entry the run made (tax payments, net pay, posting), each on its own date or today when locked (D97).
 pub async fn void(db: &Db, run_id: &str) -> AppResult<Value> {
     let mut tx = db.begin().await?;
     let run = get_run(&mut tx, run_id).await?;

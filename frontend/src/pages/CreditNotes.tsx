@@ -10,6 +10,7 @@ import { lineCodes, taxInGross, useTaxCodes } from '../lib/taxes';
 import { money, moneyIn } from '../lib/money';
 import { isPurchasedAsset, isSpending } from '../lib/accountChoices';
 import TxnLink from '../components/TxnLink';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 /**
  * D21. AR: customer credit notes against posted invoices (revenue down, receivable down).
@@ -67,7 +68,7 @@ const TEXT = {
     newLabel: '+ New Debit Note',
     docLabel: 'Bill',
     partyLabel: 'Vendor',
-    accountLabel: 'Expense account to reduce',
+    accountLabel: 'Expense or asset account to reduce',
     path: '/debit-notes',
     empty: 'No debit notes yet.',
     emptyText: 'Record money a vendor takes off a posted bill — goods you sent back or a price agreed down. What you owe goes down.',
@@ -89,6 +90,7 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
   const [rows, setRows] = useState<Note[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const control = useControlAccounts();
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState('');
@@ -161,8 +163,11 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
   const chooseDoc = (id: string) => {
     const d = docs.find((x) => x.id === id);
     const fallback = kind === 'AR' ? '4000' : '6000';
+    // D98: never a protected account (a bill's stock line is booked to 1200 Inventory).
+    const usable = (a: Account) => !control.has(a.id);
     const account =
-      accounts.find((a) => a.id === d?.firstAccount)?.id ?? accounts.find((a) => a.code === fallback)?.id ?? '';
+      accounts.find((a) => a.id === d?.firstAccount && usable(a))?.id
+      ?? accounts.find((a) => a.code === fallback && usable(a))?.id ?? '';
     setForm((f) => ({
       ...f,
       documentId: id,
@@ -258,7 +263,7 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
               {t.accountLabel}
               <select className="mt-1" required value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
                 <option value="">Select an account</option>
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                {notControl(accounts, control).map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
               </select>
             </label>
             {taxCodes.length > 0 && (
@@ -316,7 +321,7 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
             Void <strong>{voiding.noteNumber}</strong> for <strong>{fmt(voiding.amount)}</strong> on {voiding.documentNumber}?
           </p>
           <p className="mt-2 text-sm text-gray-600">
-            A reversing entry dated today is posted, and the amount is owed again on the {t.docLabel.toLowerCase()}.
+            A reversing entry is posted on the date of the note (today if that date is locked), and the amount is owed again on the {t.docLabel.toLowerCase()}.
             The note stays on this list, marked VOID.
           </p>
         </Dialog>

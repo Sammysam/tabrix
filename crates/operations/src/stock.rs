@@ -480,6 +480,65 @@ pub fn issue_value(item: &Item, quantity: Money) -> AppResult<Money> {
     Ok(Money::from_cents(v as i64))
 }
 
+/// D100: what taking `quantity` out on `date` is worth — the average cost of the stock moves
+/// dated on or before that day, so a sale entered late is costed as of its own date, not at the
+/// average of purchases dated after it. The shortage check and "the last units take what is
+/// left" stay on the stock as it is now (the running totals never go below zero); when fewer
+/// units than are taken out were in stock on that date, the current average is used. Posted
+/// costs never change afterwards (a purchase dated earlier but entered later leaves the sales
+/// already posted as they are; see [`later_sales`]).
+pub async fn issue_value_on(conn: &mut SqliteConnection, item: &Item, quantity: Money, date: &str) -> AppResult<Money> {
+    let current = issue_value(item, quantity)?;
+    if quantity == item.quantity_on_hand {
+        return Ok(current);
+    }
+    let (on_hand, value): (i64, i64) = sqlx::query_as(
+        r#"SELECT COALESCE(SUM("quantity"),0), COALESCE(SUM("value"),0) FROM "stock_moves" WHERE "itemId" = ?1 AND "date" <= ?2"#,
+    )
+    .bind(&item.id)
+    .bind(date)
+    .fetch_one(&mut *conn)
+    .await?;
+    if on_hand < quantity.cents() || on_hand <= 0 || value < 0 {
+        return Ok(current);
+    }
+    let dated = div_half_up(value as i128 * quantity.cents() as i128, on_hand as i128) as i64;
+    Ok(Money::from_cents(dated.clamp(0, item.stock_value.cents())))
+}
+
+/// D100: how many posted invoices (not since reversed) took any of `items` out of stock after
+/// `date` — the sales whose cost a purchase or count dated `date`, entered now, does not change.
+pub async fn later_sales(conn: &mut SqliteConnection, items: &[String], date: &str) -> AppResult<i64> {
+    let mut invoices = std::collections::BTreeSet::new();
+    for item in items {
+        let ids: Vec<String> = sqlx::query_scalar(
+            r#"SELECT "sourceId" FROM "stock_moves"
+               WHERE "itemId" = ?1 AND "sourceType" IN ('INVOICE','INVOICE_REVERSAL') AND "sourceId" IS NOT NULL
+               GROUP BY "sourceId"
+               HAVING SUM("quantity") < 0 AND MAX(CASE WHEN "sourceType" = 'INVOICE' THEN "date" END) > ?2"#,
+        )
+        .bind(item)
+        .bind(date)
+        .fetch_all(&mut *conn)
+        .await?;
+        invoices.extend(ids);
+    }
+    Ok(invoices.len() as i64)
+}
+
+/// The note shown after stock comes in dated before sales already posted.
+pub fn later_sales_note(count: i64) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{count} sale{s} dated after this keep{v} the cost {it} {was} posted with; this stock is costed into sales from now on.",
+            s = if count == 1 { "" } else { "s" },
+            v = if count == 1 { "s" } else { "" },
+            it = if count == 1 { "it" } else { "they" },
+            was = if count == 1 { "was" } else { "were" },
+        )
+    })
+}
+
 /// One invoice line's stock taken out: its cost and the accounts it moves between.
 pub struct Issue {
     pub value: Money,
@@ -503,7 +562,7 @@ pub(crate) async fn issue(
     if quantity <= Money::ZERO {
         return Err(AppError::bad_request(format!("The quantity of {} must be more than 0", item.name)));
     }
-    let value = issue_value(&item, quantity)?;
+    let value = issue_value_on(tx, &item, quantity, date).await?;
     let neg = |m: Money| Money::ZERO.checked_sub(m).ok_or_else(overflow);
     record(tx, &item, date, neg(quantity)?, neg(value)?, "INVOICE", Some(invoice_id), None, None).await?;
     Ok(Some(Issue {
@@ -612,6 +671,8 @@ pub async fn adjust(db: &Db, id: &str, a: Adjustment) -> AppResult<Item> {
     if other.id == inventory {
         return Err(AppError::bad_request("Choose an account other than the inventory account"));
     }
+    // D98: not Receivables, a payable or another counted product's stock account.
+    crate::control::refuse(&mut tx, &other).await?;
     if other.currency.is_some() {
         return Err(AppError::bad_request("Choose a home-currency account"));
     }
@@ -624,7 +685,8 @@ pub async fn adjust(db: &Db, id: &str, a: Adjustment) -> AppResult<Item> {
             .ok_or_else(|| AppError::bad_request("Enter the cost of one unit"))?;
         (Money::line_amount(a.quantity, unit, rounding).ok_or_else(overflow)?, true)
     } else {
-        (issue_value(&item, Money::ZERO.checked_sub(a.quantity).ok_or_else(overflow)?)?, false)
+        let out = Money::ZERO.checked_sub(a.quantity).ok_or_else(overflow)?;
+        (issue_value_on(&mut tx, &item, out, &a.date).await?, false)
     };
     let note = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
     let move_id = new_id();

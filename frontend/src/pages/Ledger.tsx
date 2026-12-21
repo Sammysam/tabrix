@@ -7,6 +7,7 @@ import StatusBadge from '../components/StatusBadge';
 import { money } from '../lib/money';
 import { useCommand, setUnsaved } from '../lib/commands';
 import { fmtDate, region, todayIso } from '../lib/region';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 interface Entry {
   id: string; entryNumber: string; date: string; description: string; reference?: string | null;
@@ -31,6 +32,7 @@ export default function Ledger() {
   const [prefill] = useState(() => (location.state as { prefill?: Prefill } | null)?.prefill);
   const [rows, setRows] = useState<Entry[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const control = useControlAccounts();
   const [showForm, setShowForm] = useState(!!prefill);
   const [date, setDate] = useState(prefill?.date ?? todayIso());
   const [description, setDescription] = useState(prefill?.description ?? '');
@@ -154,7 +156,7 @@ export default function Ledger() {
                   <td className="pr-2 py-1">
                     <select value={l.accountId} onChange={(e) => setLine(i, { accountId: e.target.value })} aria-label={`Account for line ${i + 1}`}>
                       <option value="">Choose an account…</option>
-                      {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}{a.currency ? ` (${a.currency})` : ''}</option>)}
+                      {notControl(accounts, control, l.accountId).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}{a.currency ? ` (${a.currency})` : ''}</option>)}
                     </select>
                   </td>
                   <td className="pr-2 py-1">

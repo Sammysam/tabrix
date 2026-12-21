@@ -412,6 +412,9 @@ pub struct TaxCodeInput {
 async fn check_accounts(tx: &mut Tx, kind: &str, sales: &str, purchase: &str) -> AppResult<()> {
     let s = accounts::find_one(tx, sales).await?;
     let p = accounts::find_one(tx, purchase).await?;
+    // D98: tax never posts to Receivables, a payable bills are owed on or counted stock.
+    crate::control::refuse(tx, &s).await?;
+    crate::control::refuse(tx, &p).await?;
     if kind == WITHHOLDING {
         if s.account_type != AccountType::Asset {
             return Err(AppError::bad_request(

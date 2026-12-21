@@ -46,6 +46,22 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
   negative balance) are drawn below the zero line; the Balance Sheet ring lists negative balances
   such as accumulated depreciation as "Less" with the net total, and its Equity bar includes the
   profit to date; the dashboard's monthly chart runs to today like its cards.
+- Voiding, unposting or reversing a document now dates the reversal on the document's own date,
+  so it cancels out in the same period (a pay run dated later and voided early no longer stays in
+  the books until its date). Only a document in a locked period is reversed on today's date.
+- Accounts Receivable, Accounts Payable and the stock account of
+  counted products can no longer be posted to directly (journal entries, expenses, paying the
+  account, notes, stock adjustment and transfer accounts, tax codes), so they always agree with
+  the ageing reports and the stock list; the account lists leave them out. The Admin Centre has a
+  Books health check comparing each with its report.
+- The activity log names each document and its amount ("INV-0007 · $1,200.00") and says what was
+  done: posted, voided or returned to draft, copied, revalued. A second click that changes nothing
+  is refused instead of being logged.
+- A sale entered late is costed at the average stock cost on its own date, not at the price of
+  purchases dated after it. Stock bought on an earlier date than sales already posted says that
+  those sales keep their cost.
+- Voiding an invoice from its menu now asks first, like bills, expenses and payments, and says
+  which date the reversal takes.
 
 ### Changed
 - Several companies on one PC (D95), with one sign-in. An administrator adds a company from the

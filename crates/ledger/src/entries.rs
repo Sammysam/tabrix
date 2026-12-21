@@ -176,8 +176,8 @@ pub async fn set_locked_through(tx: &mut Tx, date: Option<&str>) -> AppResult<()
 
 /// D19: nothing reaches the ledger dated on or before the lock date. Every posting —
 /// documents, payroll, manual entries and reversals — comes through `insert`, so this is
-/// the one place the rule lives. Reversals are dated today, so a locked period can still be
-/// corrected in the open one.
+/// the one place the rule lives. A reversal of an entry in a locked period is dated today
+/// (D97), so a locked period can still be corrected in the open one.
 async fn check_not_locked(tx: &mut Tx, date: &str) -> AppResult<()> {
     if let Some(lock) = locked_through(tx).await? {
         if date <= lock.as_str() {
@@ -233,15 +233,20 @@ async fn insert(
     load(tx, &id, false).await?.ok_or_else(|| AppError::internal("posted entry vanished"))
 }
 
-/// Posts the mirror image of `id` dated `date` and marks the original REVERSED.
-/// The reference dated reversals "today"; callers pass the local business date (D5).
-pub async fn reverse(tx: &mut Tx, id: &str, date: &str) -> AppResult<JournalEntry> {
+/// Posts the mirror image of `id` and marks the original REVERSED.
+///
+/// D97: the reversal is dated the original entry's own date, so the two cancel out in every
+/// report and period (a pay run dated next week and voided today no longer leaves its costs
+/// in the books until then). Only when that date is in a locked period (D19) is the reversal
+/// dated `fallback` — callers pass today (D5) — so a closed period is never changed.
+pub async fn reverse(tx: &mut Tx, id: &str, fallback: &str) -> AppResult<JournalEntry> {
     let original = load(tx, id, false).await?.ok_or_else(|| not_found(id))?;
     if original.status == EntryStatus::Reversed {
         return Err(AppError::bad_request("This entry has already been reversed"));
     }
+    let date = reversal_date(tx, &original.date, fallback).await?;
     let mirror = NewEntry {
-        date: date.to_string(),
+        date,
         description: format!("Reversal of {}: {}", original.entry_number, original.description),
         reference: original.reference.clone(),
         source_type: original.source_type.clone(),
@@ -267,6 +272,16 @@ pub async fn reverse(tx: &mut Tx, id: &str, date: &str) -> AppResult<JournalEntr
         .execute(&mut **tx)
         .await?;
     Ok(reversal)
+}
+
+/// D97: the date a reversal of an entry dated `original` takes — its own date while that is
+/// after the lock date, else `fallback` (today).
+pub async fn reversal_date(conn: &mut SqliteConnection, original: &str, fallback: &str) -> AppResult<String> {
+    let locked = match locked_through(conn).await? {
+        Some(lock) => original <= lock.as_str(),
+        None => false,
+    };
+    Ok(if locked { fallback.to_string() } else { original.to_string() })
 }
 
 fn not_found(id: &str) -> AppError {

@@ -1,7 +1,7 @@
 //! Expenses (reference `expenses.service.ts`): a one-line spend — debit the expense account,
 //! credit the account it was paid from.
 
-use crate::{money_num, money_str, opt, overflow, require_account};
+use crate::{money_num, money_str, opt, overflow};
 use app_core::ids::new_id;
 use app_core::money::Money;
 use app_core::time::now_iso;
@@ -117,8 +117,9 @@ pub async fn create(db: &Db, dto: CreateExpense) -> AppResult<Expense> {
 
 /// The same, inside a transaction the caller commits (D37).
 pub async fn create_in(tx: &mut Tx, dto: CreateExpense) -> AppResult<Expense> {
-    require_account(tx, &dto.expense_account_id).await?;
-    require_account(tx, &dto.payment_account_id).await?;
+    // D98: an expense never posts to Receivables, a payable or counted stock.
+    crate::control::refuse_id(tx, &dto.expense_account_id).await?;
+    crate::control::refuse_id(tx, &dto.payment_account_id).await?;
     let (parts, tax) = match &dto.tax_code_id {
         Some(code) => crate::tax::line_tax(tx, code, dto.amount, true).await?,
         None => (Vec::new(), Money::ZERO),

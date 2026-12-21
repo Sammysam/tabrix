@@ -7,6 +7,7 @@ import api from '../api/client';
 import PageHeader from '../components/PageHeader';
 import { useAuth } from '../contexts/AuthContext';
 import { fmtDate } from '../lib/region';
+import { moneyAcct } from '../lib/money';
 
 /**
  * D36: the Administration home — the state of users, security, backups, closing and company
@@ -14,7 +15,14 @@ import { fmtDate } from '../lib/region';
  */
 
 interface UserRow { id: string; isActive: boolean; isTwoFactorEnabled: boolean; role: { name: string } | null }
-interface LogRow { id: string; username: string | null; action: string; createdAt: string }
+interface LogRow { id: string; username: string | null; action: string; detail?: string | null; createdAt: string }
+/** D98: a control account group against the list it stands for. */
+interface HealthCheck { kind: 'RECEIVABLE' | 'PAYABLE' | 'INVENTORY'; accounts: string[]; ledger: number; list: number; difference: number; ok: boolean }
+const HEALTH: Record<HealthCheck['kind'], [string, string, string]> = {
+  RECEIVABLE: ['What customers owe', 'AR Aging', '/reports/ar-aging'],
+  PAYABLE: ['What you owe on bills', 'AP Aging (bills owed on 2000)', '/reports/ap-aging'],
+  INVENTORY: ['Stock', 'Products & Services (stock value)', '/items'],
+};
 interface Backup { passwordSet: boolean; settings: { enabled: boolean; everyDays?: number }; status: { lastSuccessAt?: string | null; lastError?: string | null } }
 
 type Tone = 'ok' | 'warn' | 'info';
@@ -52,6 +60,7 @@ export default function AdminCentre() {
   const [lock, setLock] = useState<string | null | undefined>(undefined);
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [taxCodes, setTaxCodes] = useState<number | null>(null);
+  const [health, setHealth] = useState<HealthCheck[] | null>(null);
 
   useEffect(() => {
     api.get('/users').then((r) => setUsers(r.data)).catch(() => setUsers([]));
@@ -63,6 +72,7 @@ export default function AdminCentre() {
     }).catch(() => setBackup('unavailable'));
     api.get('/books/lock').then((r) => setLock(r.data.lockedThrough ?? null)).catch(() => setLock(null));
     api.get('/settings').then((r) => setSettings(r.data)).catch(() => {});
+    api.get('/books/health').then((r) => setHealth(r.data.checks)).catch(() => setHealth(null));
     api.get('/tax-codes').then((r) => setTaxCodes((Array.isArray(r.data) ? r.data : r.data.data ?? []).length)).catch(() => {});
   }, []);
 
@@ -110,6 +120,46 @@ export default function AdminCentre() {
           note={taxCodes ? 'VAT / GST / withholding' : 'None — invoices show no tax'} />
       </div>
 
+      {health && health.length > 0 && (
+        <section className="card mb-5" data-testid="books-health">
+          <div className="flex items-center gap-2 mb-1">
+            {health.every((h) => h.ok) ? <CheckCircle2 size={14} className="text-green-700" /> : <AlertTriangle size={14} className="text-amber-700" />}
+            <h3 className="text-sm font-semibold text-gray-800">Books health</h3>
+          </div>
+          <p className="text-xs text-gray-500 mb-2">
+            The ledger balance of each control account against the list it stands for. They agree when every change went through invoices, bills, payments, notes and stock adjustments.
+          </p>
+          <table className="min-w-full text-sm">
+            <thead>
+              <tr className="text-xs text-gray-500 text-left">
+                <th className="py-1 pr-3 font-medium">Check</th>
+                <th className="py-1 pr-3 font-medium text-right">Ledger</th>
+                <th className="py-1 pr-3 font-medium text-right">List</th>
+                <th className="py-1 font-medium text-right">Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {health.map((h) => {
+                const [label, list, to] = HEALTH[h.kind];
+                return (
+                  <tr key={h.kind} className="border-t border-[#f3f3f3]">
+                    <td className="py-1.5 pr-3 text-gray-800">{label} <span className="text-xs text-gray-500">({h.accounts.join(', ')} against <Link className="btn-link" to={to}>{list}</Link>)</span></td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{moneyAcct(h.ledger)}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{moneyAcct(h.list)}</td>
+                    <td className={`py-1.5 text-right tabular-nums ${h.ok ? 'text-green-700' : 'text-amber-700 font-semibold'}`}>{h.ok ? 'Agrees' : moneyAcct(h.difference)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {!health.every((h) => h.ok) && (
+            <p className="text-xs text-amber-700 mt-2">
+              A difference comes from an entry posted straight to the account (for example a journal entry made before Tabrix stopped allowing it). Open the account's activity from the Trial Balance to find it, reverse that entry from its transaction details, then record it the right way (an invoice, bill, credit or debit note, or a stock adjustment).
+            </p>
+          )}
+        </section>
+      )}
+
       <div className="grid gap-4" style={{ gridTemplateColumns: '1fr 1.6fr' }}>
         <section className="card !mb-0">
           <h3 className="text-sm font-semibold text-gray-800 mb-3">Quick actions</h3>
@@ -135,7 +185,7 @@ export default function AdminCentre() {
                 <tr key={l.id} className="border-b border-[#f3f3f3] last:border-0">
                   <td className="py-1.5 pr-3 text-xs text-gray-500 whitespace-nowrap">{new Date(l.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="py-1.5 pr-3 text-gray-700">{l.username ?? '—'}</td>
-                  <td className="py-1.5 text-gray-800">{l.action.replace(/\ban user\b/g, 'a user')}</td>
+                  <td className="py-1.5 text-gray-800">{l.action.replace(/\ban user\b/g, 'a user')}{l.detail && <span className="text-gray-500"> · {l.detail}</span>}</td>
                 </tr>
               ))}
               {logs.length === 0 && <tr><td className="py-3 text-gray-400 text-sm">Nothing yet.</td></tr>}

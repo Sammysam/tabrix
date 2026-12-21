@@ -8,6 +8,7 @@ import { useCommand } from '../lib/commands';
 import { region, regionFromSettings, setRegion } from '../lib/region';
 import { isLongTerm } from '../lib/accountChoices';
 import type { TaxCode, TaxKind } from '../lib/taxes';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 /**
  * D26/D27: the company's own tax codes. Nothing about any country's tax law is built in:
@@ -33,6 +34,7 @@ const emptyForm = {
 export default function Taxes() {
   const [codes, setCodes] = useState<TaxCode[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const control = useControlAccounts();
   const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -48,7 +50,7 @@ export default function Taxes() {
     loadAccounts();
   }, []);
 
-  const active = (type: string) => accounts.filter((a) => a.type === type && a.isActive);
+  const active = (type: string) => notControl(accounts, control).filter((a) => a.type === type && a.isActive);
   const byId = (id: string) => accounts.find((a) => a.id === id);
   const label = (id: string) => {
     const a = byId(id);

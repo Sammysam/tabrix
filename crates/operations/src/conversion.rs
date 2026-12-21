@@ -13,7 +13,7 @@
 //!   the open documents add up to the trial balance; a difference must be accepted explicitly.
 //!
 //! Anything wrong anywhere and nothing is saved. Reversing a conversion voids its documents and
-//! reverses its opening entry (dated today); accounts, customers and vendors it created stay.
+//! reverses its opening entry (on its own date, or today when that is locked, D97); accounts, customers and vendors it created stay.
 
 use crate::bills::{self, BillLineInput, CreateBill};
 use crate::imports::{parse_amount, parse_date, DateOrder};

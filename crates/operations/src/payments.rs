@@ -201,6 +201,8 @@ pub async fn create_in(tx: &mut database::Tx, dto: CreatePayment) -> AppResult<P
     // D34: the account the money moves through, and the currency it is kept in.
     let bank = ledger::accounts::find_one(tx, &dto.payment_account_id).await?;
     if let Some(account_id) = dto.payable_account_id.clone() {
+        // D98: an account bills are owed on is paid through those bills.
+        crate::control::refuse_id(tx, &account_id).await?;
         let p = pay_liability(tx, &dto, &id, &bank, &account_id).await?;
         return Ok(p);
     }

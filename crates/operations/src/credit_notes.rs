@@ -8,7 +8,7 @@
 //!
 //! A note never exceeds what is still owed (total - payments - earlier notes) and takes that
 //! amount off the document, which becomes PAID once nothing is owed. Voiding a note reverses
-//! its entry (dated today) and puts the amount back. Note, entry and document change in one
+//! its entry (on its own date, or today when that is locked, D97) and puts the amount back. Note, entry and document change in one
 //! transaction. Refunding money already received is a separate step this does not cover.
 
 use crate::invoices::{self, Scope};
@@ -273,6 +273,8 @@ pub async fn create(db: &Db, dto: CreateNote, scope: &Scope) -> AppResult<Credit
             "Choose an active expense or asset account for a debit note"
         }));
     }
+    // D98: never Receivables, a payable or counted stock (a return of stock is an adjustment).
+    crate::control::refuse(&mut tx, &account).await?;
     // D33: a debit note reduces the bill's own payable account.
     let control = if kind == AR {
         accounts::find_by_code(&mut tx, control_code).await?

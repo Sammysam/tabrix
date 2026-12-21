@@ -295,7 +295,8 @@ recommendations without answering each one individually; revisit any of them on 
 - **D19 Books lock date** (2026-10-20). Settings key `booksLockedThrough`.
   `ledger::entries::insert` — the one path every posting and reversal takes — refuses any entry
   dated on or before it (400 "The books are locked up to and including YYYY-MM-DD. …"), so it
-  covers documents, payroll and manual entries alike. Voids and unposts are dated today, so a
+  covers documents, payroll and manual entries alike. Voids and unposts of entries in a locked period
+  are dated today (D97), so a
   locked period is corrected in the open one. `GET /api/books/lock` (any signed-in user) →
   `{lockedThrough}`; `PUT /api/books/lock` `{lockedThrough: "YYYY-MM-DD" | null}` is Admin only
   (403 otherwise), the date may not be after today, audited as "Changed the books lock date"
@@ -1572,6 +1573,67 @@ recommendations without answering each one individually; revisit any of them on 
   period); Sri Lankan and US pay runs where the payroll cost goes (net pay, employee taxes and
   deductions, employer contributions; Sri Lankan amounts with `rs`). Charts take an optional
   `format` for amounts.
+- **D97 Voids take the document's own date** (requested 2026-12-20 after an accounting review by AI
+  test agents acting as senior accountants: a pay run dated 27 Dec and voided on 19 Dec left its
+  costs in the books for eight days). `ledger::entries::reverse` — every void, unpost and reversal
+  (invoices, bills, payments, expenses, credit / debit notes, manual journal entries, Sri Lankan
+  and US pay runs and their payments and deposits, moved-in books) — dates the reversal the
+  original entry's own date, so the two cancel out in every report and period. Only when that
+  date is on or before the books lock date (D19) is it dated today, so a locked period is
+  corrected in the open one (`entries::reversal_date`). A document's stock comes back on the
+  reversal's date. Voiding a past document therefore changes that past period's figures; the
+  lock date protects finished periods. Entries reversed before this change keep their dates.
+  This replaces "dated today" in D5, D18, D19, D21, D38, D43 and D59 for open periods.
+- **D98 Control accounts change only through their documents** (requested 2026-12-20 after the
+  same review: manual journal entries, paying a liability account and a debit note had moved
+  Accounts Receivable, Accounts Payable and Inventory away from the ageing reports and the stock
+  list without warning). `operations::control`: the control accounts are 1100 Accounts
+  Receivable, 2000 Accounts Payable and the inventory account of every counted product (D38)
+  (another liability a bill is owed on, D33, stays open to accruals and direct payments); 1200 used without counted products (a periodic stock
+  count by journal entry) is not one. They are refused, with a message naming the documents
+  that change them, as a manual journal entry line (also the opening-balances journal entry;
+  opening receivables and payables come in through Move books in, D59), the account paid by an
+  AP payment without a bill, a credit / debit note's account, an expense's expense or paid-from
+  account, an invoice line's account and a bill line's account (unless it is the counted
+  product's own stock account) when posting, a stock adjustment's other account, a bank-line
+  transfer's other account, and a tax code's sales or purchase account. Documents, payments,
+  notes, stock moves, Move books in and reversals (an old manual entry can still be reversed)
+  post to them as before. `GET /api/books/control-accounts` (any signed-in user) lists them
+  (`{id, kind}`, RECEIVABLE / PAYABLE / INVENTORY) and the account lists of the journal entry,
+  stock adjustment, bank transfer, credit / debit note, pay-a-liability, bill line and tax code
+  forms leave them out (`lib/controlAccounts.ts`; an account already chosen stays). **Books
+  health** (`GET /api/books/health`, permission `ledger`; Admin Centre): Receivables (1100)
+  against the AR Aging total, Payables (2000) against what the bills owed on it still owe
+  (the AP Aging total less bills owed on other payables), and Inventory (counted products' accounts) against the products' stock value,
+  each with its difference; a difference left by entries made before this rule is found
+  through the account's activity and reversed. Not covered: US payroll role accounts and
+  Sri Lankan payroll accounts (chosen by type, D43).
+- **D99 A clearer activity log** (requested 2026-12-20 after the same review: entries read "Updated
+  an invoice" with no number or amount). The detail of each entry names the document and its
+  amount (`audit::detail_with_amount`): the number as before (invoice, bill, note, title, name,
+  code) or a payment, expense, estimate, run or journal entry number, then the total or amount in
+  the company's currency symbol, or the document's own currency code when it is in another
+  currency — e.g. "INV-0007 · $1,200.00". Actions say what was done where the path alone did not
+  (`audit::describe`): an invoice status change is "Posted an invoice", "Voided an invoice" or
+  "Returned an invoice to draft (unposted)"; unposting is "Returned … to draft (unposted)"
+  (was "Created …"), copying "Copied an invoice to a new draft", a revaluation "Revalued a
+  foreign-currency account" (was "Created an account"). Refused requests are never logged; setting
+  an invoice to the status it already has is now refused (400 "Invoice is already POSTED") instead
+  of a 200 that changed nothing and was logged. The Admin Centre's latest activity shows the
+  detail too. Entries written before keep their text. The reference's wording for every other
+  path is unchanged (the differential test skips the three changed paths).
+- **D100 Average cost on the sale's own date** (requested 2026-12-20 after the same review: a sale
+  dated October, entered after a November purchase, was costed at November's average). Posting an
+  invoice (and a stock adjustment that takes stock out) costs each counted product at the average
+  of its stock moves dated on or before the document's date (`stock::issue_value_on`): value ×
+  quantity ÷ quantity on that date, half-up. The shortage check, and "the last units take the
+  remaining value", stay on the stock as it is now, the cost never exceeds the current stock
+  value (the running totals never go below zero), and when fewer units were in stock on that
+  date than are taken out, the current average is used. Posted costs never change: a purchase or
+  count entered later but dated before sales already posted leaves their cost as it was; posting
+  such a bill or adding stock by adjustment answers `stockNote` ("1 sale dated after this keeps
+  the cost it was posted with; …", `stock::later_sales`), shown on screen after posting. This
+  replaces "posting takes stock out at average cost" in D38.
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check

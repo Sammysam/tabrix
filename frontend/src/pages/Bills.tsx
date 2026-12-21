@@ -20,6 +20,7 @@ import { lineCodes, summarize, useTaxCodes } from '../lib/taxes';
 import TxnLink from '../components/TxnLink';
 import { addDays } from '../lib/periods';
 import type { PickItem } from '../lib/items';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 interface Bill { id: string; billNumber: string; vendor: { name: string }; date: string; dueDate?: string | null; totalAmount: number; status: string; currency?: string | null }
 
@@ -36,6 +37,7 @@ export default function Bills() {
 
   const [vendors, setVendors] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
+  const control = useControlAccounts();
   // D38: products & services for the lines.
   const [items, setItems] = useState<PickItem[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -142,8 +144,10 @@ export default function Bills() {
   const action = async (id: string, ep: string, number?: string) => {
     if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this bill'}? Its ledger entry is reversed.`))) return;
     try {
-      await api.post(`/bills/${id}/${ep}`);
+      const { data: done } = await api.post(`/bills/${id}/${ep}`);
       toast(ep === 'post' ? 'Bill posted to the books' : ep === 'void' ? 'Bill voided' : 'Done');
+      // D100: stock bought on a date before sales already posted.
+      if (done?.stockNote) toast(done.stockNote, 'info');
       load();
     }
     catch (err: any) { toast(errMsg(err, 'Action failed'), 'error'); }
@@ -204,10 +208,10 @@ export default function Bills() {
                     {showAllAccounts || isStock(line.itemId)
                       ? LINE_GROUPS.map(([type, label]) => (
                         <optgroup key={type} label={label}>
-                          {accounts.filter((a) => a.type === type).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
+                          {notControl(accounts, control, line.accountId).filter((a) => a.type === type).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
                         </optgroup>
                       ))
-                      : suggested(accounts, isSpending, line.accountId).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
+                      : suggested(notControl(accounts, control, line.accountId), isSpending, line.accountId).map((a) => <option key={a.id} value={a.id}>{a.code} – {a.name}</option>)}
                     <option value="__new">+ New expense account…</option>
                   </select>
                   {taxCodes.length > 0 && (

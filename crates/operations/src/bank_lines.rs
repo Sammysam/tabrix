@@ -610,6 +610,8 @@ pub async fn transfer(db: &Db, id: &str, other: &str, note: Option<String>) -> A
     if here.id == there.id {
         return Err(AppError::bad_request("Choose the other account of the transfer"));
     }
+    // D98: money for a customer, vendor or stock goes through a payment or a bill instead.
+    crate::control::refuse(&mut tx, &there).await?;
     if here.currency.is_some() || there.currency.is_some() {
         return Err(AppError::bad_request(
             "Transfers with a foreign-currency account are entered as a journal entry with its rate",

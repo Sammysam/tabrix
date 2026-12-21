@@ -146,7 +146,8 @@ async fn reversal_mirrors_the_entry_and_cancels_its_effect() -> AppResult<()> {
     tx.commit().await?;
     assert_eq!(rev.description, format!("Reversal of {}: test", exp.entry_number));
     assert_eq!(rev.reversal_of_id.as_deref(), Some(exp.id.as_str()));
-    assert_eq!(rev.date, "2026-10-14");
+    // D97: dated the original's own day (no lock date), so both fall in the same period.
+    assert_eq!(rev.date, "2026-04-15");
     assert_eq!(rev.source_type.as_deref(), Some("MANUAL"));
     assert_eq!((rev.lines[0].debit, rev.lines[0].credit), (Money::ZERO, m("250")));
     assert_eq!((rev.lines[1].debit, rev.lines[1].credit), (m("250"), Money::ZERO));
@@ -165,6 +166,26 @@ async fn reversal_mirrors_the_entry_and_cancels_its_effect() -> AppResult<()> {
         if s == "This entry has already been reversed"));
     let missing = entries::reverse(&mut tx, "nope", "2026-10-14").await;
     assert!(matches!(missing, Err(AppError::NotFound(ref s)) if s == "Journal entry nope not found"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reversals_take_the_original_date_unless_it_is_locked() -> AppResult<()> {
+    let b = books().await?;
+    let april = b.post(b.entry("2026-04-15", vec![b.line("6000", "250", "0"), b.line("1000", "0", "250")])).await?;
+    let june = b.post(b.entry("2026-06-30", vec![b.line("6000", "40", "0"), b.line("1000", "0", "40")])).await?;
+    // A future-dated entry undone before its date: the reversal is on the same future day.
+    let future = b.post(b.entry("2026-12-27", vec![b.line("6000", "9", "0"), b.line("1000", "0", "9")])).await?;
+
+    let mut tx = b.db.begin().await?;
+    entries::set_locked_through(&mut tx, Some("2026-04-30")).await?;
+    let locked = entries::reverse(&mut tx, &april.id, "2026-12-19").await?;
+    let open = entries::reverse(&mut tx, &june.id, "2026-12-19").await?;
+    let ahead = entries::reverse(&mut tx, &future.id, "2026-12-19").await?;
+    tx.commit().await?;
+    assert_eq!(locked.date, "2026-12-19", "a locked period is corrected in the open one");
+    assert_eq!(open.date, "2026-06-30");
+    assert_eq!(ahead.date, "2026-12-27");
     Ok(())
 }
 

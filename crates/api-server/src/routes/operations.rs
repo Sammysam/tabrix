@@ -422,7 +422,18 @@ pub async fn bills_post(
     _a: Authorized<perm::Bills>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
-    Ok((StatusCode::CREATED, Json(bills::post(&s.db, &id).await?.to_json(false))))
+    let bill = bills::post(&s.db, &id).await?;
+    let mut body = bill.to_json(false);
+    // D100: stock bought on a date before sales already posted doesn't change their cost.
+    let items: Vec<String> = bill.lines.iter().filter_map(|l| l.item_id.clone()).collect();
+    if !items.is_empty() {
+        let mut conn = s.db.read().acquire().await?;
+        let later = operations::stock::later_sales(&mut conn, &items, &bill.date).await?;
+        if let (Some(note), Some(obj)) = (operations::stock::later_sales_note(later), body.as_object_mut()) {
+            obj.insert("stockNote".into(), Value::String(note));
+        }
+    }
+    Ok((StatusCode::CREATED, Json(body)))
 }
 
 pub async fn bills_void(

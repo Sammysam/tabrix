@@ -13,6 +13,10 @@ export const WHATS_NEW: Record<string, string[]> = {
     'Quick periods on reports and lists, a clearer dashboard chart, and an Ask Tabby box with example questions.',
     'Estimates and Payments show their totals at the top: open and accepted quotes, money in and out this month.',
     'After saving, the message has buttons to view the record or post it at once; empty lists say what to do first.',
+    'Voiding an invoice, bill, payment or pay run now cancels it on its own date, so the reports for that period are right. Documents in a locked period are still corrected on the day of the void.',
+    'Receivables, Payables and the stock account now change only through invoices, bills, payments, notes and stock adjustments, so they always match the ageing reports and the stock list. Admin Centre → Books health shows that they agree.',
+    'The activity log now names each document and its amount and says exactly what was done (posted, voided, returned to draft).',
+    'A sale entered late is costed at the average stock cost on its own date, not at the price of purchases made after it.',
   ],
   '1.1.5': [
     'TallyCheck is now Tabrix: a new name and logo. Your books, users and settings stay exactly where they were.',

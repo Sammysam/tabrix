@@ -583,7 +583,7 @@ async fn ledger_posting_reversal_and_balances_through_the_api() -> TestResult {
     let rev = app.call(Method::POST, &format!("/api/ledger/entries/{spend_id}/reverse"), Some(&admin), None).await?;
     assert_eq!(rev.status, StatusCode::CREATED);
     assert_eq!(rev.body["entryNumber"], "JE-000003", "failed posts consumed no numbers");
-    assert_eq!(rev.body["date"], json!(app_core::time::today_local().to_string()));
+    assert_eq!(rev.body["date"], json!("2026-04-15"), "D97: dated the entry's own day");
     let again = app.call(Method::POST, &format!("/api/ledger/entries/{spend_id}/reverse"), Some(&admin), None).await?;
     assert_nest_error(
         &again,
@@ -1670,7 +1670,11 @@ async fn credit_and_debit_notes_through_the_api() -> TestResult {
     let log = app.call(Method::GET, "/api/audit-logs", Some(&admin), None).await?;
     let data = log.body["data"].as_array().ok_or("data")?;
     assert_eq!(data[0]["action"], "Voided a credit note");
-    assert!(data.iter().any(|e| e["action"] == "Created a credit note" && e["detail"] == "CN-000001"));
+    assert!(
+        data.iter().any(|e| e["action"] == "Created a credit note"
+            && e["detail"].as_str().is_some_and(|d| d.starts_with("CN-000001 · "))),
+        "D99: number and amount: {data:?}"
+    );
     Ok(())
 }
 
@@ -4362,6 +4366,10 @@ async fn us_pay_runs_post_pay_deposit_and_void() -> TestResult {
     for code in ["6100", "6130", "2200", "2300", "2310", "2320", "2330", "2340", "1000"] {
         assert_eq!(us_balance(&app, &admin, code).await?, json!(0), "{code}");
     }
+    // D97: each reversal is on its entry's own date, so the run is gone on its own day too.
+    let tb = app.call(Method::GET, "/api/ledger/trial-balance?asOf=2026-11-01", Some(&admin), None).await?;
+    let wages = tb.body.as_array().ok_or("trial balance")?.iter().find(|r| r["account"]["code"] == "6100").cloned();
+    assert_eq!(wages.map(|r| r["balance"].clone()).unwrap_or(json!(0)), json!(0), "{}", tb.body);
     let r = app.call(Method::POST, &format!("{run_url}/void"), Some(&admin), None).await?;
     assert_eq!(r.body["message"], json!("Run is already void"));
     let r = app.call(Method::POST, runs, Some(&admin), Some(period)).await?;
@@ -8460,5 +8468,337 @@ async fn sales_by_customer_lists_the_biggest_customers_first() -> TestResult {
         let r = app.call(Method::GET, "/api/reports/sales-by-customer", Some(token), None).await?;
         assert_eq!(r.status, StatusCode::FORBIDDEN);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn control_accounts_change_only_through_their_documents() -> TestResult {
+    let app = App::new().await?;
+    let (admin, _) = app.first_admin().await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let acc = |code: &str| -> Value {
+        accounts
+            .body
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["code"] == code))
+            .map(|x| x["id"].clone())
+            .unwrap_or(Value::Null)
+    };
+    let (cash, ar, ap, stock, equity, revenue, opex) =
+        (acc("1000"), acc("1100"), acc("2000"), acc("1200"), acc("3000"), acc("4000"), acc("6000"));
+    let je = |debit: &Value, credit: &Value| {
+        json!({"date": "2026-04-15", "description": "x", "lines": [
+            {"accountId": debit, "debit": 10, "credit": 0}, {"accountId": credit, "debit": 0, "credit": 10}]})
+    };
+    let msg = |r: &Resp| r.body["message"].as_str().unwrap_or("").to_string();
+
+    // Manual journal entries: Receivables and Payables are refused; ordinary accounts post.
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(je(&ar, &revenue))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(msg(&r).starts_with("1100 Accounts Receivable is what customers owe you"), "{}", r.body);
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(je(&opex, &ap))).await?;
+    assert!(msg(&r).contains("holds what you owe on bills"), "{}", r.body);
+    // 1200 is free while no product is counted (a periodic stock count by journal entry)…
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(je(&stock, &equity))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(je(&stock, &equity))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let undo = je(&equity, &stock);
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(undo.clone())).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(undo)).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    // …and protected once a counted product keeps its value there.
+    let tea = app
+        .call(
+            Method::POST,
+            "/api/items",
+            Some(&admin),
+            Some(json!({"name": "Tea", "type": "INVENTORY", "salePrice": 5})),
+        )
+        .await?;
+    assert_eq!(tea.status, StatusCode::CREATED, "{}", tea.body);
+    let r = app.call(Method::POST, "/api/ledger/entries", Some(&admin), Some(je(&stock, &equity))).await?;
+    assert!(msg(&r).starts_with("1200 Inventory holds the value of counted stock"), "{}", r.body);
+
+    // A stock adjustment's other side, an expense and paying Accounts Payable directly.
+    let adjust = format!("/api/items/{}/adjust", tea.body["id"].as_str().ok_or("id")?);
+    let r = app
+        .call(
+            Method::POST,
+            &adjust,
+            Some(&admin),
+            Some(json!({"date": "2026-04-15", "quantity": 4, "unitCost": 2, "accountId": ar})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let r = app
+        .call(
+            Method::POST,
+            &adjust,
+            Some(&admin),
+            Some(json!({"date": "2026-04-15", "quantity": 4, "unitCost": 2, "accountId": equity})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let r = app
+        .call(
+            Method::POST,
+            "/api/expenses",
+            Some(&admin),
+            Some(json!({"date": "2026-04-15", "description": "x", "amount": 5, "expenseAccountId": stock, "paymentAccountId": cash})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    let r = app
+        .call(
+            Method::POST,
+            "/api/payments",
+            Some(&admin),
+            Some(json!({"type": "AP", "date": "2026-04-15", "amount": 5, "paymentMethod": "CASH",
+                "paymentAccountId": cash, "payableAccountId": ap})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+
+    // An invoice line on Receivables is refused when posting; a proper one posts.
+    let c = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": "Ann"}))).await?;
+    let bad = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&admin),
+            Some(json!({"customerId": c.body["id"], "date": "2026-04-15",
+                "lines": [{"description": "Work", "quantity": 1, "unitPrice": 30, "accountId": ar}]})),
+        )
+        .await?;
+    let posted = app
+        .call(Method::POST, &format!("/api/invoices/{}/post", bad.body["id"].as_str().ok_or("id")?), Some(&admin), None)
+        .await?;
+    assert_eq!(posted.status, StatusCode::BAD_REQUEST, "{}", posted.body);
+    let good = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&admin),
+            Some(json!({"customerId": c.body["id"], "date": "2026-04-15",
+                "lines": [{"description": "Work", "quantity": 1, "unitPrice": 30, "accountId": revenue}]})),
+        )
+        .await?;
+    let posted = app
+        .call(
+            Method::POST,
+            &format!("/api/invoices/{}/post", good.body["id"].as_str().ok_or("id")?),
+            Some(&admin),
+            None,
+        )
+        .await?;
+    assert_eq!(posted.status, StatusCode::CREATED, "{}", posted.body);
+
+    // Books health: every control account agrees with its list.
+    let h = app.call(Method::GET, "/api/books/health", Some(&admin), None).await?;
+    assert_eq!(h.status, StatusCode::OK, "{}", h.body);
+    assert_eq!(h.body["ok"], json!(true), "{}", h.body);
+    let kinds: Vec<(&str, f64, f64)> = h.body["checks"]
+        .as_array()
+        .ok_or("checks")?
+        .iter()
+        .map(|c| {
+            (c["kind"].as_str().unwrap_or(""), c["ledger"].as_f64().unwrap_or(-1.0), c["list"].as_f64().unwrap_or(-1.0))
+        })
+        .collect();
+    assert_eq!(kinds, vec![("RECEIVABLE", 30.0, 30.0), ("PAYABLE", 0.0, 0.0), ("INVENTORY", 8.0, 8.0)]);
+
+    // A difference made before this rule (posted straight to the ledger) is shown.
+    let line = |account: &Value, debit: &str, credit: &str| ledger::NewLine {
+        account_id: account.as_str().unwrap_or("").to_string(),
+        debit: app_core::money::Money::parse_decimal(debit).unwrap_or(app_core::money::Money::ZERO),
+        credit: app_core::money::Money::parse_decimal(credit).unwrap_or(app_core::money::Money::ZERO),
+        description: None,
+    };
+    let mut tx = app.db.begin().await?;
+    ledger::entries::post(
+        &mut tx,
+        ledger::NewEntry {
+            date: "2026-04-16".into(),
+            description: "Old manual entry".into(),
+            reference: None,
+            source_type: None,
+            source_id: None,
+            lines: vec![line(&ar, "7", "0"), line(&revenue, "0", "7")],
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    let h = app.call(Method::GET, "/api/books/health", Some(&admin), None).await?;
+    assert_eq!(h.body["ok"], json!(false), "{}", h.body);
+    assert_eq!(
+        (h.body["checks"][0]["kind"].clone(), h.body["checks"][0]["difference"].clone()),
+        (json!("RECEIVABLE"), json!(7))
+    );
+    // Reversing that old entry is still allowed and puts the books right.
+    let old = app.call(Method::GET, "/api/ledger/entries", Some(&admin), None).await?;
+    let old_id =
+        old.body.as_array().and_then(|e| e.iter().find(|x| x["description"] == "Old manual entry")).ok_or("old")?["id"]
+            .as_str()
+            .ok_or("id")?
+            .to_string();
+    let r = app.call(Method::POST, &format!("/api/ledger/entries/{old_id}/reverse"), Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let h = app.call(Method::GET, "/api/books/health", Some(&admin), None).await?;
+    assert_eq!(h.body["ok"], json!(true), "{}", h.body);
+    let ids = app.call(Method::GET, "/api/books/control-accounts", Some(&admin), None).await?;
+    let kinds: std::collections::BTreeSet<&str> =
+        ids.body.as_array().ok_or("ids")?.iter().filter_map(|x| x["kind"].as_str()).collect();
+    assert_eq!(kinds.into_iter().collect::<Vec<_>>(), vec!["INVENTORY", "PAYABLE", "RECEIVABLE"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_activity_log_names_the_document_amount_and_what_was_done() -> TestResult {
+    let app = App::new().await?;
+    let (admin, _) = app.first_admin().await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let s = app
+        .call(
+            Method::PATCH,
+            "/api/settings",
+            Some(&admin),
+            Some(json!({"region.currency": "USD", "region.currencySymbol": "$"})),
+        )
+        .await?;
+    assert!(s.status.is_success(), "{}", s.body);
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let revenue =
+        accounts.body.as_array().and_then(|a| a.iter().find(|x| x["code"] == "4000")).ok_or("4000")?["id"].clone();
+    let c = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": "Ann"}))).await?;
+    let inv = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&admin),
+            Some(json!({"customerId": c.body["id"], "date": "2026-04-15",
+                "lines": [{"description": "Work", "quantity": 1, "unitPrice": 1200, "accountId": revenue}]})),
+        )
+        .await?;
+    let inv_id = inv.body["id"].as_str().ok_or("id")?.to_string();
+    let number = inv.body["invoiceNumber"].as_str().ok_or("number")?.to_string();
+    let status = format!("/api/invoices/{inv_id}/status");
+    let r = app.call(Method::PATCH, &status, Some(&admin), Some(json!({"status": "POSTED"}))).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    // A second click on the same status changes nothing: refused, and not in the log.
+    let again = app.call(Method::PATCH, &status, Some(&admin), Some(json!({"status": "POSTED"}))).await?;
+    assert_eq!(again.status, StatusCode::BAD_REQUEST, "{}", again.body);
+    assert_eq!(again.body["message"], json!("Invoice is already POSTED"));
+    app.call(Method::POST, &format!("/api/invoices/{inv_id}/unpost"), Some(&admin), None).await?;
+    app.call(Method::PATCH, &status, Some(&admin), Some(json!({"status": "VOID"}))).await?;
+
+    let log = app.call(Method::GET, "/api/audit-logs?limit=10", Some(&admin), None).await?;
+    let rows: Vec<(String, String)> = log.body["data"]
+        .as_array()
+        .ok_or("data")?
+        .iter()
+        .map(|r| (r["action"].as_str().unwrap_or("").to_string(), r["detail"].as_str().unwrap_or("").to_string()))
+        .collect();
+    let detail = format!("{number} · $1,200.00");
+    assert_eq!(
+        rows[..4].to_vec(),
+        vec![
+            ("Voided an invoice".to_string(), detail.clone()),
+            ("Returned an invoice to draft (unposted)".to_string(), detail.clone()),
+            ("Posted an invoice".to_string(), detail.clone()),
+            ("Created an invoice".to_string(), detail),
+        ],
+        "{rows:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sale_is_costed_at_the_average_on_its_own_date() -> TestResult {
+    let app = App::new().await?;
+    let (admin, _) = app.first_admin().await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let acc = |code: &str| -> Value {
+        accounts
+            .body
+            .as_array()
+            .and_then(|a| a.iter().find(|x| x["code"] == code))
+            .map(|x| x["id"].clone())
+            .unwrap_or(Value::Null)
+    };
+    let (opex, revenue, equity) = (acc("6000"), acc("4000"), acc("3000"));
+    let tea = app
+        .call(
+            Method::POST,
+            "/api/items",
+            Some(&admin),
+            Some(json!({"name": "Tea", "type": "INVENTORY", "salePrice": 900})),
+        )
+        .await?;
+    let tea_id = tea.body["id"].as_str().ok_or("id")?.to_string();
+    let vendor = app.call(Method::POST, "/api/vendors", Some(&admin), Some(json!({"name": "Estate"}))).await?;
+    let buy = |date: &str, price: i64| {
+        json!({"vendorId": vendor.body["id"], "date": date,
+            "lines": [{"description": "Tea", "quantity": 10, "unitPrice": price, "accountId": opex, "itemId": tea_id}]})
+    };
+    let post_bill = |body: Value| {
+        let app = &app;
+        let admin = admin.clone();
+        async move {
+            let b = app.call(Method::POST, "/api/bills", Some(&admin), Some(body)).await?;
+            let bid = b.body["id"].as_str().ok_or("bill id")?.to_string();
+            let p = app.call(Method::POST, &format!("/api/bills/{bid}/post"), Some(&admin), None).await?;
+            assert_eq!(p.status, StatusCode::CREATED, "{}", p.body);
+            Ok::<Value, Box<dyn std::error::Error>>(p.body)
+        }
+    };
+    // 10 bought on 1 October at 500 and 10 on 1 November at 700.
+    let first = post_bill(buy("2026-10-01", 500)).await?;
+    assert!(first.get("stockNote").is_none(), "{first}");
+    post_bill(buy("2026-11-01", 700)).await?;
+
+    // A sale dated 15 October, entered now: costed at October's average (500), not 600.
+    let c = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": "Ann"}))).await?;
+    let inv = app
+        .call(
+            Method::POST,
+            "/api/invoices",
+            Some(&admin),
+            Some(json!({"customerId": c.body["id"], "date": "2026-10-15",
+                "lines": [{"description": "Tea", "quantity": 4, "unitPrice": 900, "accountId": revenue, "itemId": tea_id}]})),
+        )
+        .await?;
+    let inv_id = inv.body["id"].as_str().ok_or("id")?.to_string();
+    let p = app.call(Method::POST, &format!("/api/invoices/{inv_id}/post"), Some(&admin), None).await?;
+    assert_eq!(p.status, StatusCode::CREATED, "{}", p.body);
+    let item = app.call(Method::GET, &format!("/api/items/{tea_id}"), Some(&admin), None).await?;
+    assert_eq!((item.body["quantityOnHand"].clone(), item.body["stockValue"].clone()), (json!(16), json!(10000)));
+    let tb = app.call(Method::GET, "/api/ledger/trial-balance", Some(&admin), None).await?;
+    let cogs = tb.body.as_array().and_then(|r| r.iter().find(|x| x["account"]["code"] == "5000")).ok_or("5000")?;
+    assert_eq!(cogs["balance"], json!(2000), "4 × 500");
+
+    // Stock bought on 10 October, entered after that sale: the sale keeps its cost, and says so.
+    let late = post_bill(buy("2026-10-10", 650)).await?;
+    assert_eq!(
+        late["stockNote"],
+        json!(
+            "1 sale dated after this keeps the cost it was posted with; this stock is costed into sales from now on."
+        )
+    );
+    // A count adding stock dated after every sale has no note.
+    let adjust = format!("/api/items/{tea_id}/adjust");
+    let r = app
+        .call(
+            Method::POST,
+            &adjust,
+            Some(&admin),
+            Some(json!({"date": "2026-11-20", "quantity": 1, "unitCost": 600, "accountId": equity})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.get("stockNote").is_none(), "{}", r.body);
     Ok(())
 }

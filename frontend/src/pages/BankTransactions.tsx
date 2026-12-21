@@ -11,6 +11,7 @@ import { toast } from '../lib/toast';
 import { fmtDate } from '../lib/region';
 import { moneyIn } from '../lib/money';
 import { lineCodes, useTaxCodes } from '../lib/taxes';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 /**
  * D37: imported bank statement lines, one by one: match each to a payment or expense already
@@ -349,8 +350,9 @@ function TransferDialog({ line, accounts, fmt, onClose, onSave }: {
   line: Line; accounts: Account[]; fmt: (v: number) => string; onClose: () => void;
   onSave: (body: { accountId: string; note?: string }) => void;
 }) {
+  const control = useControlAccounts();
   const out = line.amount < 0;
-  const usable = accounts.filter((a) => a.isActive && !a.currency && (a.type === 'ASSET' || a.type === 'LIABILITY' || a.type === 'EQUITY'));
+  const usable = notControl(accounts, control).filter((a) => a.isActive && !a.currency && (a.type === 'ASSET' || a.type === 'LIABILITY' || a.type === 'EQUITY'));
   const [accountId, setAccountId] = useState('');
   const [note, setNote] = useState('');
   return (

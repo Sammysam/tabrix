@@ -1229,7 +1229,7 @@ pub async fn slips_filed(db: &Db, run_id: &str) -> AppResult<Value> {
 }
 
 /// Reverses every ledger entry the run produced (remittances, payment, posting), restores the
-/// loan balances and frees the month. Reversals are dated today (local date, D5).
+/// loan balances and frees the month. Reversals take each entry's own date, or today when it is locked (D97).
 pub async fn void(db: &Db, run_id: &str) -> AppResult<Value> {
     let mut tx = db.begin().await?;
     let run = get_run(&mut tx, run_id).await?;

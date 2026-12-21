@@ -59,7 +59,7 @@ export default function BooksLock() {
       </h3>
       <p className="text-xs text-gray-500 mb-3">
         Once a period is closed, lock it. Nothing can then be posted on or before the lock date — invoices, bills,
-        payments, expenses, payroll or journal entries. Mistakes are corrected with entries dated today.
+        payments, expenses, payroll or journal entries. Mistakes in a locked period are corrected with entries dated today.
       </p>
 
       {!loaded ? (

@@ -147,6 +147,17 @@ pub async fn adjust(
         .flatten()
         .ok_or_else(|| AppError::bad_request("Choose the account for the other side of the adjustment"))?;
     let note = text(&m, "note")?.flatten();
+    let adding = quantity > Money::ZERO;
+    let on = date.clone();
     let out = stock::adjust(&state.db, &item, Adjustment { date, quantity, unit_cost, account_id, note }).await?;
-    Ok(Json(out.to_json()))
+    let mut body = out.to_json();
+    // D100: stock added on a date before sales already posted doesn't change their cost.
+    if adding {
+        let mut conn = state.db.read().acquire().await?;
+        let later = stock::later_sales(&mut conn, std::slice::from_ref(&item), &on).await?;
+        if let (Some(note), Some(obj)) = (stock::later_sales_note(later), body.as_object_mut()) {
+            obj.insert("stockNote".into(), Value::String(note));
+        }
+    }
+    Ok(Json(body))
 }

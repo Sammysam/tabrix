@@ -7,6 +7,7 @@ use axum::http::header::{AUTHORIZATION, HOST};
 use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use serde_json::Value;
 use std::net::SocketAddr;
 
 /// Who may talk to the server.
@@ -198,7 +199,10 @@ pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) 
             return (StatusCode::INTERNAL_SERVER_ERROR, Body::empty()).into_response();
         }
     };
-    let detail = serde_json::from_slice(&bytes).ok().and_then(|v| audit::detail_from(&v));
+    let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
+    // D99: the document's number and amount, in the company's currency.
+    let (symbol, currency) = home_currency(&state).await;
+    let detail = parsed.as_ref().and_then(|v| audit::detail_with_amount(v, &symbol, &currency));
     let path = path_and_query.split('?').next().unwrap_or_default().to_string();
     audit::record(
         &state.db,
@@ -209,7 +213,7 @@ pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) 
                 (None, Some(k)) => format!("{} via {}", k.username.clone().unwrap_or_default(), k.name),
                 _ => "unknown".into(),
             }),
-            action: audit::summarize(method.as_str(), &path),
+            action: audit::describe(method.as_str(), &path, parsed.as_ref()),
             method: Some(method.to_string()),
             path: Some(path),
             status_code: Some(parts.status.as_u16()),
@@ -218,6 +222,21 @@ pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) 
     )
     .await;
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// The company's currency symbol and code for the activity log (blank when not set).
+async fn home_currency(state: &AppState) -> (String, String) {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT "key","value" FROM "settings" WHERE "key" IN ('region.currencySymbol','region.currency')"#,
+    )
+    .fetch_all(state.db.read())
+    .await
+    .unwrap_or_default();
+    let get = |k: &str| rows.iter().find(|(key, _)| key == k).map(|(_, v)| v.trim().to_string()).unwrap_or_default();
+    let currency = get("region.currency");
+    let symbol = get("region.currencySymbol");
+    let symbol = if symbol.is_empty() && !currency.is_empty() { format!("{currency} ") } else { symbol };
+    (symbol, currency)
 }
 
 /// Content-Security-Policy: scripts only from the app itself (no inline scripts, no `eval`), so

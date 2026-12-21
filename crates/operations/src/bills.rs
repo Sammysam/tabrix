@@ -461,6 +461,18 @@ pub async fn post_in(tx: &mut Tx, id: &str) -> AppResult<Bill> {
         return Err(AppError::bad_request(format!("Bill is already {}", bill.status)));
     }
     let ap = payable_account(tx, bill.payable_account_id.as_deref()).await?;
+    // D98: a line goes to a control account only as a counted product's own stock account.
+    for l in &bill.lines {
+        let counted_stock = match &l.item_id {
+            Some(item) => {
+                crate::stock::find_one(tx, item).await?.inventory_account_id.as_deref() == Some(l.account_id.as_str())
+            }
+            None => false,
+        };
+        if !counted_stock {
+            crate::control::refuse_id(tx, &l.account_id).await?;
+        }
+    }
     // In the home currency (D30). Each expense line without its tax; the tax goes to the code's
     // purchase account (D26), part by part (D27).
     let figures = booked(tx, &bill).await?;
@@ -528,7 +540,7 @@ pub async fn void_in(tx: &mut Tx, id: &str, today: &str) -> AppResult<Bill> {
     }
     if let Some(je) = &bill.journal_entry_id {
         let reversal = entries::reverse(tx, je, today).await?;
-        crate::stock::undo_source(tx, "BILL", "BILL_VOID", id, today, &reversal.id).await?;
+        crate::stock::undo_source(tx, "BILL", "BILL_VOID", id, &reversal.date, &reversal.id).await?;
     }
     set_status(tx, id, "VOID", None).await?;
     find_one(tx, id).await

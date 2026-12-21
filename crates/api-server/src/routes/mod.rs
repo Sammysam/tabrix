@@ -115,6 +115,8 @@ pub fn api_router() -> Router<AppState> {
         .route("/debit-notes", get(op::debit_notes_list).post(op::debit_notes_create))
         .route("/debit-notes/{id}/void", post(op::debit_notes_void))
         .route("/books/lock", get(books::lock_get).put(books::lock_set))
+        .route("/books/health", get(books::health))
+        .route("/books/control-accounts", get(books::control_accounts))
         .route("/reconciliations", get(reconciliation::list).post(reconciliation::start))
         .route("/reconciliations/{id}", get(reconciliation::get).delete(reconciliation::discard))
         .route("/reconciliations/{id}/lines", axum::routing::put(reconciliation::set_lines))

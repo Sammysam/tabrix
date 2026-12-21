@@ -13,6 +13,11 @@ fn summaries_match_reference_output() -> Result<(), String> {
     for row in rows {
         let (m, p, expected) = (row[0].as_str(), row[1].as_str(), row[2].as_str());
         let (Some(m), Some(p), Some(expected)) = (m, p, expected) else { return Err(format!("bad row {row}")) };
+        // D99: the reference logged these as "Created …"; they now say what was done
+        // (checked in `d99_actions_say_what_was_done`).
+        if ["/unpost", "/duplicate", "/revalue"].iter().any(|end| p.ends_with(end)) {
+            continue;
+        }
         assert_eq!(summarize(m, p), expected, "{m} {p}");
     }
     for row in fixture["details"].as_array().ok_or("details missing")? {
@@ -85,4 +90,38 @@ fn total_pages_is_ceiling() {
     assert_eq!(Paginated::<()>::new(vec![], 0, 1, 20).total_pages, 0);
     assert_eq!(Paginated::<()>::new(vec![], 20, 1, 20).total_pages, 1);
     assert_eq!(Paginated::<()>::new(vec![], 21, 1, 20).total_pages, 2);
+}
+
+#[test]
+fn d99_actions_say_what_was_done() {
+    use serde_json::json;
+    assert_eq!(summarize("POST", "/api/invoices/abc/unpost"), "Returned an invoice to draft (unposted)");
+    assert_eq!(summarize("POST", "/api/invoices/abc/duplicate"), "Copied an invoice to a new draft");
+    assert_eq!(summarize("POST", "/api/accounts/abc/revalue"), "Revalued a foreign-currency account");
+    let status = "/api/invoices/abc/status";
+    assert_eq!(describe("PATCH", status, Some(&json!({"status": "VOID"}))), "Voided an invoice");
+    assert_eq!(describe("PATCH", status, Some(&json!({"status": "POSTED"}))), "Posted an invoice");
+    assert_eq!(describe("PATCH", status, Some(&json!({"status": "DRAFT"}))), "Returned an invoice to draft (unposted)");
+    assert_eq!(describe("PATCH", "/api/invoices/abc", None), "Updated an invoice");
+}
+
+#[test]
+fn d99_details_carry_the_number_and_amount() {
+    use serde_json::json;
+    let d = |v: serde_json::Value| detail_with_amount(&v, "$", "USD");
+    assert_eq!(
+        d(json!({"invoiceNumber": "INV-0007", "totalAmount": "1200.00"})).as_deref(),
+        Some("INV-0007 · $1,200.00")
+    );
+    assert_eq!(
+        d(json!({"paymentNumber": "PAY-000003", "amount": 1234567.5})).as_deref(),
+        Some("PAY-000003 · $1,234,567.50")
+    );
+    assert_eq!(
+        d(json!({"billNumber": "BILL-000001", "totalAmount": "720.00", "currency": "EUR"})).as_deref(),
+        Some("BILL-000001 · EUR 720.00")
+    );
+    assert_eq!(d(json!({"entryNumber": "JE-000004"})).as_deref(), Some("JE-000004"));
+    assert_eq!(d(json!({"name": "Ann", "amount": "-15"})).as_deref(), Some("Ann · $-15.00"));
+    assert_eq!(d(json!({"ok": true})), None);
 }

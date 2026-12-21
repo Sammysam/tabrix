@@ -319,6 +319,13 @@ pub fn summarize(method: &str, path: &str) -> String {
             _ => {}
         }
     }
+    // D99: what was done, where the path alone used to read "Created / Updated …".
+    match (resource, last) {
+        ("accounts", "revalue") => return "Revalued a foreign-currency account".into(),
+        (_, "unpost") => return format!("Returned {} {noun} to draft (unposted)", article(noun)),
+        (_, "duplicate") => return format!("Copied {} {noun} to a new draft", article(noun)),
+        _ => {}
+    }
     match last {
         "post" => return format!("Posted {} {noun}", article(noun)),
         "void" => return format!("Voided {} {noun}", article(noun)),
@@ -515,6 +522,78 @@ pub fn summarize(method: &str, path: &str) -> String {
         }
     }
     format!("{} {} {noun}", verb(method), article(noun))
+}
+
+/// D99: the action for a request, using the response where the path alone can't tell — an
+/// invoice status change says whether it was posted, voided or returned to draft.
+pub fn describe(method: &str, path: &str, body: Option<&Value>) -> String {
+    let clean = path.split('?').next().unwrap_or("").trim_end_matches('/');
+    if clean.starts_with("/api/invoices/") && clean.ends_with("/status") {
+        if let Some(status) = body.and_then(|b| b.get("status")).and_then(Value::as_str) {
+            return match status {
+                "POSTED" => "Posted an invoice",
+                "VOID" => "Voided an invoice",
+                "DRAFT" => "Returned an invoice to draft (unposted)",
+                _ => "Changed an invoice's status",
+            }
+            .into();
+        }
+    }
+    summarize(method, path)
+}
+
+/// D99: the document's number and its amount, e.g. "INV-0007 · $1,200.00": the number as
+/// `detail_from` picks it (plus payment, expense, estimate, run and entry numbers), then the
+/// total or amount in the company's currency symbol, or the document's own currency code when
+/// it is in another currency.
+pub fn detail_with_amount(body: &Value, home_symbol: &str, home_currency: &str) -> Option<String> {
+    let obj = body.as_object()?;
+    let number = ["paymentNumber", "expenseNumber", "estimateNumber", "runNumber", "entryNumber"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string));
+    let label = detail_from(body).or(number);
+    let amount = ["totalAmount", "amount"].iter().find_map(|k| match obj.get(*k) {
+        Some(Value::String(s)) => s.parse::<f64>().ok().map(|_| s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    });
+    let amount = amount.and_then(|a| group_thousands(&a)).map(|a| {
+        match obj.get("currency").and_then(Value::as_str).filter(|c| !c.is_empty() && *c != home_currency) {
+            Some(code) => format!("{code} {a}"),
+            None => format!("{home_symbol}{a}"),
+        }
+    });
+    match (label, amount) {
+        (Some(l), Some(a)) => Some(format!("{l} · {a}")),
+        (Some(l), None) => Some(l),
+        (None, Some(a)) => Some(a),
+        (None, None) => None,
+    }
+}
+
+/// "1200.5" → "1,200.50"; "-15" → "-15.00". Decimal text only, never through a float.
+fn group_thousands(text: &str) -> Option<String> {
+    let (neg, digits) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut cents = frac.to_string();
+    cents.truncate(2);
+    while cents.len() < 2 {
+        cents.push('0');
+    }
+    let mut grouped = String::new();
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    Some(format!("{}{grouped}.{cents}", if neg { "-" } else { "" }))
 }
 
 /// `detailFrom(body)`: the first truthy of invoiceNumber, billNumber, title, name, code

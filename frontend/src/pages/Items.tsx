@@ -14,6 +14,7 @@ import { lineCodes, useTaxCodes } from '../lib/taxes';
 import { toast } from '../lib/toast';
 import { qty, TYPE_LABEL, type ItemType } from '../lib/items';
 import { isPayroll, isPurchasedAsset, isSpending } from '../lib/accountChoices';
+import { notControl, useControlAccounts } from '../lib/controlAccounts';
 
 /**
  * D38: products & services. Stock items are counted and valued at average cost: bills bring
@@ -287,7 +288,8 @@ function ItemDialog({ item, accounts, onClose, onSaved }: { item: Item | null; a
 }
 
 function AdjustDialog({ item, accounts, onClose, onSaved }: { item: Item; accounts: Account[]; onClose: () => void; onSaved: () => void }) {
-  const usable = accounts.filter((a) => a.isActive && !a.currency && a.id !== item.inventoryAccountId);
+  const control = useControlAccounts();
+  const usable = notControl(accounts, control).filter((a) => a.isActive && !a.currency && a.id !== item.inventoryAccountId);
   const [date, setDate] = useState(todayIso());
   const [counted, setCounted] = useState('');
   const [unitCost, setUnitCost] = useState(item.averageCost != null ? String(item.averageCost) : item.purchaseCost != null ? String(item.purchaseCost) : '');
@@ -301,10 +303,12 @@ function AdjustDialog({ item, accounts, onClose, onSaved }: { item: Item; accoun
     setBusy(true);
     setError('');
     try {
-      await api.post(`/items/${item.id}/adjust`, {
+      const { data: done } = await api.post(`/items/${item.id}/adjust`, {
         date, quantity: change, accountId, note: note || undefined, unitCost: change > 0 && unitCost !== '' ? Number(unitCost) : undefined,
       });
       toast(`Stock of ${item.name} is now ${qty(Number(counted))}.`);
+      // D100: stock added on a date before sales already posted.
+      if (done?.stockNote) toast(done.stockNote, 'info');
       onSaved();
     } catch (e) {
       setError(errMsg(e, 'Could not adjust the stock'));

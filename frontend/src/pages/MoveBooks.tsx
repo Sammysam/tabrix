@@ -603,7 +603,7 @@ export default function MoveBooks() {
       )}
       {reversing && (
         <ConfirmDialog title="Reverse this conversion?" confirmLabel="Reverse" danger busy={busy} onConfirm={reverse} onCancel={() => setReversing(null)}>
-          <p>The invoices and bills it brought in are voided and its opening entry is reversed, dated today. Nothing is deleted.</p>
+          <p>The invoices and bills it brought in are voided and its opening entry is reversed on its own dates (today where those are locked). Nothing is deleted.</p>
           <p>The accounts, customers and vendors it created stay. Invoices or bills that have payments must have them voided first.</p>
         </ConfirmDialog>
       )}

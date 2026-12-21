@@ -41,3 +41,31 @@ pub async fn lock_set(Books(s): Books, user: CurrentUser, body: JsonBody) -> App
     let shown = date.clone().map_or_else(|| "Unlocked".to_string(), |d| format!("Locked through {d}"));
     Ok(Json(json!({ "lockedThrough": date, "name": shown })))
 }
+
+/// D98: the books health check — Receivables, Payables and counted stock in the ledger against
+/// the AR Aging, AP Aging and stock list totals (`ledger` permission).
+pub async fn health(
+    Books(s): Books,
+    _auth: crate::extract::Authorized<crate::extract::perm::Ledger>,
+) -> AppResult<Json<Value>> {
+    let mut conn = s.db.read().acquire().await?;
+    let rows = operations::control::health(&mut conn).await?;
+    let money = |c: i64| app_core::money::Money::from_cents(c).to_json_number();
+    let checks: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "kind": r.kind, "accounts": r.accounts, "ledger": money(r.ledger), "list": money(r.list),
+                "difference": money(r.difference), "ok": r.difference == 0,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "ok": rows.iter().all(|r| r.difference == 0), "checks": checks })))
+}
+
+/// D98: the accounts the screens leave out of their account lists (any signed-in user).
+pub async fn control_accounts(Books(s): Books, _user: CurrentUser) -> AppResult<Json<Value>> {
+    let mut conn = s.db.read().acquire().await?;
+    let rows = operations::control::list(&mut conn).await?;
+    Ok(Json(Value::Array(rows.into_iter().map(|(id, kind)| json!({ "id": id, "kind": kind })).collect())))
+}

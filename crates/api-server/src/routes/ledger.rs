@@ -28,6 +28,10 @@ pub async fn post_entry(
         }
     }
     let mut tx = state.db.begin().await?;
+    // D98: Receivables, Payables and counted stock change only through their documents.
+    for l in &dto.lines {
+        operations::control::refuse_id(&mut tx, &l.account_id).await?;
+    }
     // D34: a line on a foreign-currency account carries its foreign amount, signed by side.
     let foreign: Vec<Option<app_core::money::Money>> = dto
         .lines

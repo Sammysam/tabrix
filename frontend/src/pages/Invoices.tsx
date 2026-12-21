@@ -204,7 +204,7 @@ export default function Invoices() {
   const changeStatus = async (r: Invoice, status: string) => {
     if (status === r.status) return;
     const warn =
-      status === 'VOID'  ? `Void ${r.invoiceNumber}? Its ledger entry is reversed.`
+      status === 'VOID'  ? `Void ${r.invoiceNumber}? Its ledger entry is reversed on the invoice's own date (today if that date is locked).`
       : status === 'DRAFT' ? `Return ${r.invoiceNumber} to draft? Its ledger entry is reversed so you can edit it.`
       : `Post ${r.invoiceNumber}? This writes it to the ledger.`;
     if (!(await askConfirm(warn))) return;
@@ -228,6 +228,8 @@ export default function Invoices() {
   };
 
   const action = async (id: string, ep: string) => {
+    // Voiding asks first, as bills, expenses and payments do (D97: the reversal's date).
+    if (ep === 'void' && !(await askConfirm("Void this invoice? Its ledger entry is reversed on the invoice's own date (today if that date is locked)."))) return;
     try {
       await api.post(`/invoices/${id}/${ep}`);
       toast(ep === 'post' ? 'Invoice posted to the books' : ep === 'void' ? 'Invoice voided' : 'Done');
