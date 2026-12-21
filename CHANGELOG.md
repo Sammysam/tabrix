@@ -7,6 +7,8 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+## [1.1.6] - 2026-12-21
+
 ### Added
 - Charts (the app's own, no chart library): the dashboard shows where the money goes (costs by
   account, a ring), who owes you by age (bars, green to red) and the top 5 customers this year;
@@ -323,7 +325,9 @@ taxes for any country, foreign currencies, Sri Lankan and US payroll, products a
 bank reconciliation, imports, Shopify / WooCommerce / PayPal / Stripe connectors, the Claude
 (MCP) connector, encrypted backups, LAN mode, in-app updates and the Microsoft Store package.
 
-[Unreleased]: https://github.com/Sammysam/tabrix/compare/v1.1.4...HEAD
+[Unreleased]: https://github.com/Sammysam/tabrix/compare/v1.1.6...HEAD
+[1.1.6]: https://github.com/Sammysam/tabrix/compare/v1.1.5...v1.1.6
+[1.1.5]: https://github.com/Sammysam/tabrix/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/Sammysam/tabrix/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/Sammysam/tabrix/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/Sammysam/tabrix/compare/v1.1.1...v1.1.2
