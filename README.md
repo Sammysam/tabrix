@@ -91,19 +91,28 @@ report or save it to Excel or PDF.
 - **Read-only:** Ask Tabby never posts, pays or changes anything. It sees only what the person
   asking is allowed to see.
 - **Tabrix's own model:** Microsoft Phi-4-mini-instruct (3.8B, MIT licence), fine-tuned on
-  Tabrix questions, Q4_K_M GGUF. It is published at
-  [huggingface.co/Cenango/tabrix-ai-phi4-mini](https://huggingface.co/Cenango/tabrix-ai-phi4-mini).
+  Tabrix questions. It is published at
+  [huggingface.co/Cenango/tabrix-ai-phi4-mini](https://huggingface.co/Cenango/tabrix-ai-phi4-mini)
+  in two sizes. Tabrix recommends one for each PC:
+
+| | Ask Tabby Standard (Q4) | Ask Tabby Precise (Q8) |
+|---|---|---|
+| Download | 2.5 GB | 4.1 GB |
+| Memory while answering | about 3.5 GB | about 5.5 GB |
+| Minimum PC | 4 cores with AVX2, 8 GB memory | 6 cores with AVX2, 12 GB memory |
+| Recommended PC | 6–8 cores, 16 GB memory, SSD | 8+ cores, 16 GB memory, SSD |
+| Best for | most PCs: smaller and faster | strong PCs: closer to the trained model, about twice as slow |
 
 **How to use it**
 
 1. An Administrator on the main PC clicks **Ask Tabby** on the toolbar (or presses
    **Ctrl+K**). They can also go to **Settings → AI**.
-2. They click **Download** to get the model, once. It is about 2.5 GB, and it is not part of
-   the installer. Tabrix checks each file's size and SHA-256 before it uses it.
+2. They choose a model (the one recommended for the PC is marked) and click **Download**, once.
+   The model is not part of the installer. Tabrix checks each file's size and SHA-256 before it
+   uses it.
 3. Everyone can then type questions in the Ask Tabby pane, even without an internet
    connection.
 
-The PC needs about 3.5 GB of free memory while Ask Tabby answers.
 
 ## How it works
 

@@ -15,7 +15,7 @@
 use crate::invoices::{self, CreateInvoice, LineInput};
 use crate::parties::{self, PartyFields, PartyKind};
 use app_core::ids::new_id;
-use app_core::money::Money;
+use app_core::money::{Money, Rounding};
 use app_core::time::now_iso;
 use app_core::{AppError, AppResult};
 use chrono::NaiveDate;
@@ -160,7 +160,7 @@ fn strip_label(t: &str) -> &str {
 /// An amount as exact cents. Accepts thousands separators, a currency label ("Rs", "LKR", "$"),
 /// a minus sign before or after, brackets for a negative, and "DR" / "CR" after it (DR = out).
 /// Empty text is `Ok(None)`.
-pub fn parse_amount(text: &str) -> Result<Option<Money>, String> {
+pub fn parse_amount(text: &str, rounding: Rounding) -> Result<Option<Money>, String> {
     let mut t = text.trim().to_ascii_uppercase();
     if t.is_empty() {
         return Ok(None);
@@ -207,7 +207,7 @@ pub fn parse_amount(text: &str) -> Result<Option<Money>, String> {
     if m.cents() > app_core::money::MAX_NUMERIC_15_2_CENTS {
         return Err(format!("\"{original}\" is too large"));
     }
-    if !m.fits_currency() {
+    if !m.fits_currency(rounding) {
         return Err(format!("\"{original}\" is too large"));
     }
     Ok(Some(if negative { Money::ZERO.checked_sub(m).unwrap_or(m) } else { m }))
@@ -439,6 +439,7 @@ fn error(row: usize, label: String, message: String) -> RowResult {
 }
 
 async fn bank(tx: &mut Tx, import_id: &str, account_id: &str, req: &Request) -> AppResult<Vec<RowResult>> {
+    let rounding = crate::fx::rounding(tx).await?;
     let mut out = Vec::new();
     // Two identical lines on one statement (two coffees on the same day) are both real: the
     // key counts repeats, so the same file imported again matches line for line.
@@ -468,9 +469,9 @@ async fn bank(tx: &mut Tx, import_id: &str, account_id: &str, req: &Request) -> 
             continue;
         }
         let amount = if !field(r, "amount").is_empty() {
-            parse_amount(field(r, "amount"))
+            parse_amount(field(r, "amount"), rounding)
         } else {
-            match (parse_amount(field(r, "moneyIn")), parse_amount(field(r, "moneyOut"))) {
+            match (parse_amount(field(r, "moneyIn"), rounding), parse_amount(field(r, "moneyOut"), rounding)) {
                 (Err(e), _) | (_, Err(e)) => Err(e),
                 (Ok(a), Ok(b)) => {
                     let (a, b) = (a.unwrap_or(Money::ZERO), b.unwrap_or(Money::ZERO));
@@ -647,6 +648,7 @@ async fn invoice(
     rows: &[usize],
     created_by: Option<&str>,
 ) -> AppResult<Option<(String, bool)>> {
+    let rounding = crate::fx::rounding(tx).await?;
     let first = &req.rows[rows[0]];
     let bad = |m: String| AppError::bad_request(m);
     if !key.starts_with("row:") && already_imported(tx, Kind::Invoices, key).await?.is_some() {
@@ -680,11 +682,11 @@ async fn invoice(
         if description.is_empty() {
             return Err(bad(format!("{at}No description")));
         }
-        let quantity = parse_amount(field(r, "quantity")).map_err(|e| bad(format!("{at}Quantity {e}")))?;
+        let quantity = parse_amount(field(r, "quantity"), rounding).map_err(|e| bad(format!("{at}Quantity {e}")))?;
         if quantity.is_some_and(|q| q <= Money::ZERO) {
             return Err(bad(format!("{at}Quantity must be more than 0")));
         }
-        let unit_price = parse_amount(field(r, "unitPrice"))
+        let unit_price = parse_amount(field(r, "unitPrice"), rounding)
             .map_err(|e| bad(format!("{at}Price {e}")))?
             .ok_or_else(|| bad(format!("{at}No price")))?;
         let tax_code_id = match field(r, "taxCode") {
@@ -1070,14 +1072,14 @@ mod tests {
 
     #[test]
     fn amounts_beyond_numeric_15_2_are_refused() {
-        assert!(parse_amount("999999999999.99").is_ok());
-        assert!(parse_amount("1000000000000").expect_err("too large").contains("too large"));
-        assert!(parse_amount("-1,000,000,000,000.00").expect_err("too large").contains("too large"));
+        assert!(parse_amount("999999999999.99", Rounding::CENTS).is_ok());
+        assert!(parse_amount("1000000000000", Rounding::CENTS).expect_err("too large").contains("too large"));
+        assert!(parse_amount("-1,000,000,000,000.00", Rounding::CENTS).expect_err("too large").contains("too large"));
     }
 
     #[test]
     fn amounts_as_banks_write_them() {
-        let a = |s: &str| parse_amount(s).map(|m| m.map(|m| m.cents()));
+        let a = |s: &str| parse_amount(s, Rounding::CENTS).map(|m| m.map(|m| m.cents()));
         assert_eq!(a("1,234.50"), Ok(Some(123450)));
         assert_eq!(a("-50,000.00"), Ok(Some(-5000000)));
         assert_eq!(a("(250.00)"), Ok(Some(-25000)));

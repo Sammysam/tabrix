@@ -47,6 +47,9 @@ export const compactAmount = (v: number) => {
  * D30: an amount in a document's own currency ("USD 110.00"); the home currency when `currency`
  * is empty or the home code.
  */
+/** A statement amount: negatives in brackets, as accountants print them and as the exports do. */
+export const moneyAcct = (v: number) => (Number(v) < 0 ? `(${money(-Number(v))})` : money(v));
+
 export const moneyIn = (v: number, currency?: string | null) => {
   if (!currency || currency === region().currency) return money(v);
   try {

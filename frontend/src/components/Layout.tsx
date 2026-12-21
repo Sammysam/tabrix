@@ -26,9 +26,12 @@ import Toolbar, { type ToolbarButton } from './desktop/Toolbar';
 import StatusBar from './desktop/StatusBar';
 import Dialog from './desktop/Dialog';
 import UpdateDialog from './desktop/UpdateDialog';
+import CompanyDialog from './desktop/CompanyDialog';
+import { listCompanies } from '../lib/companies';
 import AssistantPanel from './desktop/AssistantPanel';
 import AiSetupDialog from './desktop/AiSetupDialog';
-import type { AssistantStatus } from '../lib/assistant';
+import { ASK_EVENT, type AssistantStatus } from '../lib/assistant';
+import GlobalSearch, { SEARCH_SHORTCUT } from './desktop/GlobalSearch';
 import { useAvailableUpdate } from '../lib/updates';
 import { WHATS_NEW, whatsNewPending, whatsNewSeen } from '../lib/whatsNew';
 import { hasCommand, isUnsaved, runCommand, setUnsaved, subscribeCommands } from '../lib/commands';
@@ -36,7 +39,7 @@ import { exportScreen } from '../lib/exportCsv';
 import { exportExcel } from '../lib/exportXlsx';
 import { exportPdf } from '../lib/exportPdf';
 import { toast } from '../lib/toast';
-import { companyIsSetUp, region, SETUP_LATER, regionFromSettings, setRegion, subscribeRegion } from '../lib/region';
+import { company, companyIsSetUp, region, SETUP_LATER, regionFromSettings, setRegion, subscribeRegion } from '../lib/region';
 import api from '../api/client';
 import ToastHost from './ToastHost';
 import ConfirmHost from './ConfirmHost';
@@ -57,6 +60,7 @@ const SHORTCUTS: [string, string][] = [
   ['F5', 'Refresh this screen'],
   ['Ctrl+B', 'Show or hide the navigation pane'],
   ['Ctrl+K', 'Ask Tabby (AI assistant)'],
+  [SEARCH_SHORTCUT, 'Search customers, vendors and invoices'],
   ['Alt+Left / Alt+Right', 'Back / forward'],
   ['Alt+letter', 'Open a menu (Alt+F opens File)'],
   ['F1', 'This list'],
@@ -92,8 +96,10 @@ export default function Layout({ children }: { children: ReactNode }) {
   // D86: whether the assistant is on, installed and suits this PC; and its setup window.
   const [ai, setAi] = useState<AssistantStatus | null>(null);
   const [aiDialog, setAiDialog] = useState<'intro' | 'install' | null>(null);
+  // A question asked from a screen (askTabby), handed to the chat pane.
+  const [aiQuestion, setAiQuestion] = useState<{ text: string; n: number } | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [dialog, setDialog] = useState<'shortcuts' | 'about' | 'discard' | 'nothing-to-export' | 'update' | 'whats-new' | null>(
+  const [dialog, setDialog] = useState<'shortcuts' | 'about' | 'discard' | 'nothing-to-export' | 'update' | 'whats-new' | 'companies' | 'add-company' | null>(
     // D78: the first start after an update says what changed (once per version on this PC).
     () => (whatsNewPending(__APP_VERSION__) ? 'whats-new' : null),
   );
@@ -119,6 +125,16 @@ export default function Layout({ children }: { children: ReactNode }) {
       .catch(() => {})
       .finally(() => setRegionReady(true));
   }, [hasPermission, navigate]);
+
+  // D95: the open company's name in the window title and status bar; how many companies there are.
+  const companyName = company().name;
+  const [companyCount, setCompanyCount] = useState(1);
+  useEffect(() => {
+    listCompanies().then((list) => setCompanyCount(list.length)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    document.title = companyName ? `${companyName} – Tabrix` : 'Tabrix';
+  }, [companyName]);
 
   // ── Actions shared by the menu bar, toolbar and keyboard ───────────────
   const newRecord = useCallback(() => {
@@ -205,6 +221,19 @@ export default function Layout({ children }: { children: ReactNode }) {
     if (ai && (!ai.installed || ai.download)) return setAiDialog('install');
     setPane(true);
   }, [assistantOpen, ai, setPane]);
+
+  // askTabby(question) from any screen: open the chat and ask it (the setup window first without the model).
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const text = String((e as CustomEvent).detail ?? '').trim();
+      if (!text || ai?.enabled === false) return;
+      if (ai && (!ai.installed || ai.download)) return setAiDialog('install');
+      setAiQuestion((q) => ({ text, n: (q?.n ?? 0) + 1 }));
+      setPane(true);
+    };
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  }, [ai, setPane]);
 
   const closeAiDialog = () => {
     // "Later" on the introduction: asked again at the next sign-in (and when Ask AI is clicked).
@@ -335,6 +364,10 @@ export default function Layout({ children }: { children: ReactNode }) {
     { label: 'Save', shortcut: 'Ctrl+S', onSelect: save },
     { label: 'Close form', shortcut: 'Esc', onSelect: closeForm, disabled: !canClose },
     'separator',
+    // D95: several companies on one PC.
+    ...(companyCount > 1 ? [{ label: 'Switch company…', onSelect: () => setDialog('companies') }] : []),
+    ...(isAdmin ? [{ label: 'Add a company…', onSelect: () => setDialog('add-company') }] : []),
+    ...(companyCount > 1 || isAdmin ? ['separator' as const] : []),
     { label: 'Print…', shortcut: 'Ctrl+P', onSelect: () => window.print() },
     { label: 'Export to Excel…', shortcut: 'Ctrl+E', onSelect: exportTables },
     { label: 'Save as PDF…', onSelect: () => exportAs('pdf') },
@@ -429,7 +462,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     <div className="desk-shell">
       <div className="desk-chrome">
         <MenuBar menus={menus} />
-        <Toolbar buttons={tools} />
+        <Toolbar buttons={tools} end={<GlobalSearch />} />
       </div>
 
       <div className="flex-1 flex min-h-0">
@@ -437,7 +470,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <main ref={mainRef} className="desk-main" key={refreshKey}>
           {children}
         </main>
-        {assistantOpen && ai?.enabled !== false && <AssistantPanel onClose={() => setPane(false)} />}
+        {assistantOpen && ai?.enabled !== false && <AssistantPanel onClose={() => setPane(false)} pending={aiQuestion} />}
       </div>
 
       <StatusBar
@@ -449,7 +482,13 @@ export default function Layout({ children }: { children: ReactNode }) {
         updateVersion={update?.available?.version ?? null}
         onUpdate={() => setDialog('update')}
         onVersion={() => setDialog('whats-new')}
+        company={companyName}
+        onCompany={() => setDialog('companies')}
       />
+
+      {(dialog === 'companies' || dialog === 'add-company') && (
+        <CompanyDialog canAdd={isAdmin} adding={dialog === 'add-company'} onClose={closeDialog} />
+      )}
 
       {dialog === 'update' && <UpdateDialog initial={update} onClose={closeDialog} />}
 

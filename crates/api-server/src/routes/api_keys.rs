@@ -1,17 +1,17 @@
 //! D41: keys for Claude (MCP). Managing keys needs `settings`; a key cannot manage keys.
 
 use crate::body::JsonBody;
-use crate::extract::{parse_uuid, perm, Authorized, CurrentUser};
+use crate::extract::{parse_uuid, perm, Authorized, Books, CurrentUser};
 use crate::state::AppState;
 use app_core::{AppError, AppResult};
 use auth::api_keys::{self, ApiKey};
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 
 /// D52: an Administrator sees and manages every key; anyone else only their own.
-pub async fn list(State(s): State<AppState>, auth: Authorized<perm::Settings>) -> AppResult<Json<Vec<ApiKey>>> {
+pub async fn list(Books(s): Books, auth: Authorized<perm::Settings>) -> AppResult<Json<Vec<ApiKey>>> {
     let me = auth.user();
     Ok(Json(api_keys::list(&s.db).await?.into_iter().filter(|k| me.is_admin() || k.user_id == me.id).collect()))
 }
@@ -31,7 +31,7 @@ async fn own_key(s: &AppState, me: &auth::User, id: &str) -> AppResult<()> {
 
 /// Creates a key acting as the signed-in user. The key text is in this answer only.
 pub async fn create(
-    State(s): State<AppState>,
+    Books(s): Books,
     auth: Authorized<perm::Settings>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -49,7 +49,7 @@ pub async fn create(
 }
 
 pub async fn update(
-    State(s): State<AppState>,
+    Books(s): Books,
     auth: Authorized<perm::Settings>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -66,7 +66,7 @@ pub async fn update(
 }
 
 pub async fn revoke(
-    State(s): State<AppState>,
+    Books(s): Books,
     auth: Authorized<perm::Settings>,
     Path(id): Path<String>,
 ) -> AppResult<Json<ApiKey>> {
@@ -76,7 +76,7 @@ pub async fn revoke(
 }
 
 /// Where the connector program is, and the address it should call, for the setup instructions.
-pub async fn setup(State(s): State<AppState>, _auth: Authorized<perm::Settings>) -> AppResult<Json<Value>> {
+pub async fn setup(Books(s): Books, _auth: Authorized<perm::Settings>) -> AppResult<Json<Value>> {
     // `tabrix-mcp.exe` (D90); an installation from before it shipped has only `tallycheck-mcp.exe`
     // or `cenango-mcp.exe`.
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
@@ -89,7 +89,10 @@ pub async fn setup(State(s): State<AppState>, _auth: Authorized<perm::Settings>)
             .find(|p| p.exists())
             .unwrap_or_else(|| named("tabrix-mcp"))
     });
+    // D95: a key opens the company it was made in.
+    let company = database::settings::find_all(&s.db).await?.get("company.name").cloned().unwrap_or_default();
     Ok(Json(json!({
+        "company": company,
         "mcpPath": exe.as_ref().map(|p| p.display().to_string()),
         "mcpFound": exe.as_ref().is_some_and(|p| p.exists()),
         "apiUrl": format!("http://127.0.0.1:{}", s.port),
@@ -97,11 +100,13 @@ pub async fn setup(State(s): State<AppState>, _auth: Authorized<perm::Settings>)
 }
 
 /// For the MCP connector: which key this is, whose, and what it may do.
-pub async fn me(user: CurrentUser) -> AppResult<Json<Value>> {
+pub async fn me(Books(s): Books, user: CurrentUser) -> AppResult<Json<Value>> {
     let key = user.via_key.ok_or_else(|| AppError::bad_request("This is for requests made with a key"))?;
+    let company = database::settings::find_all(&s.db).await?.get("company.name").cloned().unwrap_or_default();
     let permissions = user.user.role.as_ref().map(|r| r.permissions.clone()).unwrap_or_default();
     Ok(Json(json!({
         "name": key.name,
+        "company": company,
         "canWrite": key.can_write,
         "user": user.user.username,
         "role": user.user.role.as_ref().map(|r| r.name.clone()),

@@ -4,12 +4,11 @@
 //! may delete it.
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books};
 use app_core::ids::new_id;
 use app_core::time::now_iso;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
@@ -54,7 +53,7 @@ const SELECT: &str = r#"SELECT s."id", s."name", s."path", s."createdById", u."u
   FROM "saved_reports" s LEFT JOIN "users" u ON u."id" = s."createdById""#;
 
 /// `GET /api/saved-reports`: newest first.
-pub async fn list(State(s): State<AppState>, _a: Authorized<perm::Reports>) -> AppResult<Json<Value>> {
+pub async fn list(Books(s): Books, _a: Authorized<perm::Reports>) -> AppResult<Json<Value>> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(r#"{SELECT} ORDER BY s."createdAt" DESC, s."id""#)))
         .fetch_all(s.db.read())
         .await?;
@@ -63,7 +62,7 @@ pub async fn list(State(s): State<AppState>, _a: Authorized<perm::Reports>) -> A
 
 /// `POST /api/saved-reports` `{name, path}` → 201 the saved report.
 pub async fn create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Reports>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -95,11 +94,7 @@ pub async fn create(
 }
 
 /// `DELETE /api/saved-reports/{id}`: by the person who saved it or an Administrator.
-pub async fn remove(
-    State(s): State<AppState>,
-    a: Authorized<perm::Reports>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn remove(Books(s): Books, a: Authorized<perm::Reports>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     let mut tx = s.db.begin().await?;
     let row = sqlx::query(r#"SELECT "name", "createdById" FROM "saved_reports" WHERE "id" = ?1"#)
         .bind(&id)

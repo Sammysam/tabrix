@@ -27,6 +27,11 @@ impl FileStore {
         &self.root
     }
 
+    /// The same key over another folder (another company's files, D95).
+    pub fn at(&self, root: PathBuf) -> FileStore {
+        FileStore { root, key: self.key.clone() }
+    }
+
     /// Refuses anything that would escape the root (absolute paths, `..`, drive prefixes).
     fn resolve(&self, key: &str) -> AppResult<PathBuf> {
         let rel = Path::new(key);

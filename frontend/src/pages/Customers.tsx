@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import PageHeader from '../components/PageHeader';
 import { useCommand } from '../lib/commands';
 import Table from '../components/Table';
+import ActionMenu from '../components/ActionMenu';
+import { useOpenBalances } from '../lib/openBalances';
+import { money } from '../lib/money';
 import { toast } from '../lib/toast';
 import { askConfirm } from '../lib/confirm';
 import { useAuth } from '../contexts/AuthContext';
@@ -12,6 +15,8 @@ interface Customer { id: string; name: string; email: string; phone: string; add
 
 export default function Customers() {
   const [rows, setRows] = useState<Customer[]>([]);
+  // What each one still owes / is owed (from the ageing report).
+  const balances = useOpenBalances('AR');
   const navigate = useNavigate();
   const { hasPermission } = useAuth();
   const [showForm, setShowForm] = useState(false);
@@ -22,17 +27,19 @@ export default function Customers() {
   // The customer being edited (null = adding a new one).
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const load = () => api.get('/customers').then((r) => setRows(r.data));
+  const [loaded, setLoaded] = useState(false);
+  const load = () => api.get('/customers').then((r) => setRows(r.data)).finally(() => setLoaded(true));
   useEffect(() => { load(); }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (editingId) {
-      await api.patch(`/customers/${editingId}`, form);
-      toast('Customer saved');
+      const id = editingId;
+      await api.patch(`/customers/${id}`, form);
+      toast(`${form.name} saved`, 'success', [{ label: 'Open', onClick: () => navigate(`/customers/${id}`) }]);
     } else {
-      await api.post('/customers', form);
-      toast('Customer added');
+      const { data } = await api.post('/customers', form);
+      toast(`${form.name} added`, 'success', data?.id ? [{ label: 'Open', onClick: () => navigate(`/customers/${data.id}`) }] : undefined);
     }
     setShowForm(false);
     setEditingId(null);
@@ -82,19 +89,26 @@ export default function Customers() {
         </div>
       )}
 
-      <Table data={rows} columns={[
-        { header: 'Name',    accessor: 'name' },
+      <Table data={rows} loading={!loaded}
+        empty={{ title: 'No customers yet', text: 'Add the people and businesses you sell to. Each one gets a page with what they owe, their invoices and a statement.', action: { label: '+ New Customer', onClick: () => setShowForm(true) } }}
+        columns={[
+        { header: 'Name',    accessor: (r) => <Link to={`/customers/${r.id}`} className="font-medium text-[#1b1b1b] hover:text-orange-700 hover:underline">{r.name}</Link> },
         { header: 'Email',   accessor: (r) => r.email   || '—' },
         { header: 'Phone',   accessor: (r) => r.phone   || '—' },
         { header: 'Address', accessor: (r) => r.address || '—' },
+        ...(balances ? [
+          { header: 'Open balance', accessor: (r: Customer) => { const b = balances.get(r.name); return b && b.open !== 0 ? money(b.open) : '—'; } },
+          { header: 'Overdue', className: 'text-right tabular-nums', accessor: (r: Customer) => {
+            const b = balances.get(r.name);
+            return b && b.overdue > 0 ? <span className="text-red-600 font-medium">{money(b.overdue)}</span> : '—';
+          } },
+        ] : []),
         { header: '', accessor: (r) => (
-          <span className="space-x-3">
-            {hasPermission('invoices') && (
-              <button onClick={() => navigate(`/customers/${r.id}/statement`)} className="btn-link text-xs">Statement</button>
-            )}
-            <button onClick={() => { setForm({ name: r.name ?? '', email: r.email ?? '', phone: r.phone ?? '', address: r.address ?? '' }); setEditingId(r.id); setShowForm(true); window.scrollTo(0, 0); }} className="btn-link text-xs">Edit</button>
-            <button onClick={() => remove(r)} className="btn-link text-xs" style={{ color: '#dc2626' }}>Delete</button>
-          </span>
+          <ActionMenu items={[
+            ...(hasPermission('invoices') ? [{ label: 'Statement', onSelect: () => navigate(`/customers/${r.id}/statement`) }] : []),
+            { label: 'Edit', onSelect: () => { setForm({ name: r.name ?? '', email: r.email ?? '', phone: r.phone ?? '', address: r.address ?? '' }); setEditingId(r.id); setShowForm(true); window.scrollTo(0, 0); } },
+            { label: 'Delete', onSelect: () => remove(r), danger: true },
+          ]} />
         )},
       ]} />
     </div>

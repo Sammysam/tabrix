@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import PeriodPicker from '../../components/PeriodPicker';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { BarChart, DonutChart, Legend } from '../../components/Charts';
+import { CHART } from '../../lib/charts';
+import { useAuth } from '../../contexts/AuthContext';
 import api from '../../api/client';
 import PageHeader from '../../components/PageHeader';
 import { toast } from '../../lib/toast';
@@ -25,6 +29,8 @@ interface Range { dateFrom: string; dateTo: string }
 
 export default function ProfitLoss() {
   const [data, setData] = useState<ProfitLossData | null>(null);
+  const navigate = useNavigate();
+  const { hasPermission } = useAuth();
   const [before, setBefore] = useState<ProfitLossData | null>(null);
   const today = todayIso();
   const yearStart = fiscalYearStart();
@@ -80,10 +86,11 @@ export default function ProfitLoss() {
         subtitle={data ? `${head(ran)} · click an account to see its entries` : undefined}
         action={
           <div className="flex gap-2 items-center">
-            <label className="flex items-center gap-1.5 text-xs text-gray-600 mr-2">
+            <label className="flex items-center gap-1.5 text-xs text-gray-600 mr-2 whitespace-nowrap">
               <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
               Show accounts with no balance
             </label>
+            <PeriodPicker className="!w-44" from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
             <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="!w-40" aria-label="From" />
             <span className="text-gray-500 text-sm">to</span>
             <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="!w-40" aria-label="To" />
@@ -99,6 +106,43 @@ export default function ProfitLoss() {
       />
       {data && (
         <div className={`${compareHeader ? 'max-w-5xl' : 'max-w-4xl'} space-y-3`}>
+          {/* Charts first, on screen only: Export keeps writing the tables below. */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3" data-testid="pl-charts">
+            <section className="bg-white border border-[#e0e0e0] rounded-md p-3">
+              <h2 className="text-sm font-semibold text-[#1b1b1b] mb-2">Income and costs</h2>
+              {before && <Legend items={[{ label: head(ran), color: CHART.revenue }, { label: compareHeader ?? '', color: CHART.compare }]} />}
+              <BarChart
+                label="Revenue, cost of goods, expenses and net income"
+                height={160}
+                categories={['Revenue', 'Cost of goods', 'Expenses', 'Net income']}
+                series={[
+                  {
+                    name: before ? head(ran) : 'Amount',
+                    color: CHART.revenue,
+                    colors: [CHART.revenue, CHART.expenses, CHART.expenses, Number(data.netIncome) < 0 ? CHART.loss : CHART.profit],
+                    values: [data.totalRevenue, data.totalCogs, data.totalOperatingExpenses, data.netIncome].map(Number),
+                  },
+                  ...(before ? [{
+                    name: compareHeader ?? 'Compare',
+                    color: CHART.compare,
+                    values: [before.totalRevenue, before.totalCogs, before.totalOperatingExpenses, before.netIncome].map(Number),
+                  }] : []),
+                ]}
+              />
+            </section>
+            <section className="bg-white border border-[#e0e0e0] rounded-md p-3">
+              <h2 className="text-sm font-semibold text-[#1b1b1b] mb-2">Where the money goes</h2>
+              <DonutChart
+                label="Costs by account"
+                centre="Costs"
+                slices={[...(data.cogs ?? []), ...(data.operatingExpenses ?? [])].map((l) => ({
+                  label: l.account.name,
+                  value: Number(l.balance ?? 0),
+                  onPick: hasPermission('ledger') ? () => navigate(`/ledger/account/${l.account.id}?dateFrom=${ran.dateFrom}&dateTo=${ran.dateTo}`) : undefined,
+                }))}
+              />
+            </section>
+          </div>
           <ReportTable title="Revenue" amountHeader={compareHeader ? head(ran) : 'Amount'} compareHeader={compareHeader}
             rows={sectionRows('Revenue', keep(data.revenue), data.totalRevenue, ran, cmp(before?.revenue, before?.totalRevenue))} />
           <ReportTable title="Cost of Goods Sold" amountHeader={compareHeader ? head(ran) : 'Amount'} compareHeader={compareHeader}

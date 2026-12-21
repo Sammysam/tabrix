@@ -7,7 +7,12 @@ export interface AssistantModel {
   note: string;
   sizeBytes: number;
   memoryGb: number;
+  /** The specs shown for it (D94). */
+  minimum: string;
+  recommended: string;
   installed: boolean;
+  /** How this PC suits it; absent when the PC could not be checked. */
+  fits?: 'recommended' | 'minimum' | 'below' | null;
 }
 
 export interface AssistantStatus {
@@ -99,6 +104,14 @@ export type ChatEvent =
   | { type: 'text'; text: string }
   | { type: 'done'; tokens: number; seconds: number }
   | { type: 'error'; message: string };
+
+/** Window event that opens Ask Tabby with a question (detail: the question text). */
+export const ASK_EVENT = 'tabrix:ask';
+
+/** Opens Ask Tabby from any screen and asks `question` (the setup window first when the model is missing). */
+export function askTabby(question: string) {
+  window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: question }));
+}
 
 export const formatSize = (bytes: number) =>
   bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;

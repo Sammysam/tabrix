@@ -3,18 +3,21 @@
  * anywhere; <ToastHost /> in the Layout shows them for a few seconds.
  */
 export type ToastKind = 'success' | 'error' | 'info';
-export interface Toast { id: number; kind: ToastKind; text: string }
+/** A button on the notice, e.g. "View" or "Post now"; clicking it closes the notice. */
+export interface ToastAction { label: string; onClick: () => void }
+export interface Toast { id: number; kind: ToastKind; text: string; actions?: ToastAction[] }
 
 let toasts: Toast[] = [];
 let nextId = 1;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 
-export function toast(text: string, kind: ToastKind = 'success') {
-  const t = { id: nextId++, kind, text };
+export function toast(text: string, kind: ToastKind = 'success', actions?: ToastAction[]) {
+  const t = { id: nextId++, kind, text, actions: actions?.length ? actions : undefined };
   toasts = [...toasts, t];
   emit();
-  setTimeout(() => dismiss(t.id), kind === 'error' ? 7000 : 4000);
+  // A notice with buttons stays longer, so there is time to use them.
+  setTimeout(() => dismiss(t.id), kind === 'error' ? 7000 : t.actions ? 9000 : 4000);
 }
 
 export function dismiss(id: number) {

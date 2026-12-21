@@ -16,6 +16,8 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 struct App {
     _dir: tempfile::TempDir,
+    /// The people who sign in (multiple companies, stage 1).
+    people: auth::Directory,
     db: Db,
     router: Router,
 }
@@ -34,14 +36,21 @@ impl App {
     async fn with_frontend(frontend: Option<&std::path::Path>) -> Result<App, AppError> {
         let dir = tempfile::tempdir().map_err(AppError::internal)?;
         let db = Db::open(&dir.path().join("t.db")).await?;
+        let people = auth::Directory::open(&dir.path().join("directory.db")).await?;
         let files = documents::FileStore::new(
             dir.path().join("files"),
             documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
         );
-        let state =
-            AppState::new(db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, false, 47800);
+        let state = AppState::new(
+            people.clone(),
+            db.clone(),
+            JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+            files,
+            false,
+            47800,
+        );
         let router = build_router(state.with_data_dir(dir.path().to_path_buf()), frontend);
-        Ok(App { _dir: dir, db, router })
+        Ok(App { _dir: dir, people, db, router })
     }
 
     async fn call(
@@ -89,6 +98,7 @@ impl App {
             .fetch_optional(self.db.read())
             .await?;
         auth::users::create_user(
+            &self.people,
             &self.db,
             auth::users::CreateUser { username: username.into(), email: None, password: "password123".into(), role_id },
         )
@@ -116,7 +126,7 @@ fn assert_nest_error(r: &Resp, status: u16, message: Value, path: &str) {
 #[tokio::test]
 async fn full_login_and_two_factor_flow() -> TestResult {
     let app = App::new().await?;
-    auth::users::bootstrap_admin(&app.db, "admin", "admin12345").await?;
+    auth::users::bootstrap_admin(&app.people, &app.db, "admin", "admin12345").await?;
 
     let login = app
         .call(Method::POST, "/api/auth/login", None, Some(json!({"username": "admin", "password": "admin12345"})))
@@ -1377,16 +1387,24 @@ async fn backup_verify_stage_and_cancel_through_the_api() -> TestResult {
 async fn lan_mode_accepts_office_clients_and_refuses_the_rest() -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = Db::open(&dir.path().join("t.db")).await?;
+    let people = auth::Directory::open(&dir.path().join("directory.db")).await?;
     let files = documents::FileStore::new(
         dir.path().join("files"),
         documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
     );
-    let state = AppState::new(db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, true, 47800)
-        .with_lan_policy(
-            vec![app_core::config::Network::parse("192.168.1.0/24").ok_or("net")?],
-            vec!["accounts-pc".into()],
-        );
-    let app = App { _dir: dir, db, router: build_router(state, None) };
+    let state = AppState::new(
+        people.clone(),
+        db.clone(),
+        JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+        files,
+        true,
+        47800,
+    )
+    .with_lan_policy(
+        vec![app_core::config::Network::parse("192.168.1.0/24").ok_or("net")?],
+        vec!["accounts-pc".into()],
+    );
+    let app = App { _dir: dir, people, db, router: build_router(state, None) };
     let me = "/api/auth/me";
     let office = app.call_from("192.168.1.20:50000", "192.168.1.10:47800", Method::GET, me, None, None).await?;
     assert_eq!(office.status, StatusCode::UNAUTHORIZED, "reaches the API (then needs a login)");
@@ -4941,16 +4959,23 @@ impl App {
     async fn with_store(updater: Option<FakeStore>) -> Result<App, AppError> {
         let dir = tempfile::tempdir().map_err(AppError::internal)?;
         let db = Db::open(&dir.path().join("t.db")).await?;
+        let people = auth::Directory::open(&dir.path().join("directory.db")).await?;
         let files = documents::FileStore::new(
             dir.path().join("files"),
             documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
         );
         let updater = updater.map(|u| std::sync::Arc::new(u) as std::sync::Arc<dyn api_server::updates::Updater>);
-        let state =
-            AppState::new(db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, false, 47800)
-                .with_updater(updater, api_server::updates::UpdateChannel::Store);
+        let state = AppState::new(
+            people.clone(),
+            db.clone(),
+            JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+            files,
+            false,
+            47800,
+        )
+        .with_updater(updater, api_server::updates::UpdateChannel::Store);
         let router = build_router(state, None);
-        Ok(App { _dir: dir, db, router })
+        Ok(App { _dir: dir, people, db, router })
     }
 }
 
@@ -4999,15 +5024,22 @@ impl App {
     async fn with_windows(answer: api_server::local_verify::Verification) -> Result<App, AppError> {
         let dir = tempfile::tempdir().map_err(AppError::internal)?;
         let db = Db::open(&dir.path().join("t.db")).await?;
+        let people = auth::Directory::open(&dir.path().join("directory.db")).await?;
         let files = documents::FileStore::new(
             dir.path().join("files"),
             documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
         );
-        let state =
-            AppState::new(db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, false, 47800)
-                .with_windows_verifier(Some(std::sync::Arc::new(FakeWindows(answer))));
+        let state = AppState::new(
+            people.clone(),
+            db.clone(),
+            JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+            files,
+            false,
+            47800,
+        )
+        .with_windows_verifier(Some(std::sync::Arc::new(FakeWindows(answer))));
         let router = build_router(state, None);
-        Ok(App { _dir: dir, db, router })
+        Ok(App { _dir: dir, people, db, router })
     }
 
     async fn first_admin(&self) -> Result<(String, String), Box<dyn std::error::Error>> {
@@ -5259,15 +5291,16 @@ async fn windows_sign_in_resets_a_password_only_on_the_main_pc_and_only_when_con
 
 // ---- security fixes 2026-11-03: auth / LAN / headers (keep tests for that area below) ----
 
-fn lan_app_state(db: Db, dir: &tempfile::TempDir) -> Result<AppState, AppError> {
+fn lan_app_state(people: auth::Directory, db: Db, dir: &tempfile::TempDir) -> Result<AppState, AppError> {
     let files = documents::FileStore::new(
         dir.path().join("files"),
         documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
     );
-    Ok(AppState::new(db, JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, true, 47800).with_lan_policy(
-        vec![app_core::config::Network::parse("192.168.1.0/24").ok_or_else(|| AppError::internal("net"))?],
-        vec![],
-    ))
+    Ok(AppState::new(people, db, JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, true, 47800)
+        .with_lan_policy(
+            vec![app_core::config::Network::parse("192.168.1.0/24").ok_or_else(|| AppError::internal("net"))?],
+            vec![],
+        ))
 }
 
 #[tokio::test]
@@ -5304,8 +5337,9 @@ async fn wrong_passwords_sent_all_at_once_still_stop_at_five() -> TestResult {
 async fn other_pcs_cannot_lock_the_owner_out_and_rebinding_names_are_refused() -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = Db::open(&dir.path().join("t.db")).await?;
-    let state = lan_app_state(db.clone(), &dir)?;
-    let app = App { _dir: dir, db, router: build_router(state, None) };
+    let people = auth::Directory::open(&dir.path().join("directory.db")).await?;
+    let state = lan_app_state(people.clone(), db.clone(), &dir)?;
+    let app = App { _dir: dir, people, db, router: build_router(state, None) };
     app.first_admin().await?;
     let login = "/api/auth/login";
     let lan_host = "192.168.1.10:47800";
@@ -5921,6 +5955,7 @@ async fn a_forgotten_username_is_found_with_the_recovery_key() -> TestResult {
     let role: Option<String> =
         sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Viewer'"#).fetch_optional(app.db.read()).await?;
     auth::users::create_user(
+        &app.people,
         &app.db,
         auth::users::CreateUser {
             username: "clerk".into(),
@@ -7390,7 +7425,7 @@ async fn assistant_routes_need_sign_in_and_the_model() -> TestResult {
     let status = app.call(Method::GET, "/api/assistant", Some(&admin), None).await?;
     assert_eq!(status.status, StatusCode::OK, "{}", status.body);
     assert_eq!(status.body["installed"], json!(false));
-    assert_eq!(status.body["model"], json!("Ask Tabby"));
+    assert!(status.body["model"].as_str().is_some_and(|m| m.starts_with("Ask Tabby ")), "{}", status.body);
     // The test requests carry no loopback peer address, so this is not "the main PC".
     assert_eq!(status.body["canManage"], json!(false));
     let download = app.call(Method::POST, "/api/assistant/model/download", Some(&admin), None).await?;
@@ -7402,13 +7437,20 @@ async fn assistant_routes_need_sign_in_and_the_model() -> TestResult {
     assert_eq!(status.body["enabled"], Value::Null);
     assert!(status.body["pc"]["threads"].as_u64().is_some_and(|t| t >= 1), "{}", status.body);
     assert!(status.body["specs"]["minimum"].as_str().is_some_and(|m| m.contains("8 GB")));
-    // D86: only Tabrix's own trained model is offered, and only the main PC's Administrator
-    // can choose or download it.
-    let ids: Vec<&str> =
-        status.body["models"].as_array().ok_or("models")?.iter().filter_map(|m| m["id"].as_str()).collect();
-    assert_eq!(ids, vec!["tallycheck-trained"]);
-    assert_eq!(status.body["recommendedModel"], json!("tallycheck-trained"));
-    assert_eq!(status.body["modelId"], json!("tallycheck-trained"));
+    // D86 / D94: Tabrix's own trained model in two sizes, each with its specs and how this PC suits
+    // it; only the main PC's Administrator can choose or download one.
+    let models = status.body["models"].as_array().ok_or("models")?;
+    let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(ids, vec!["tallycheck-trained", "tabrix-precise"]);
+    for m in models {
+        assert!(m["minimum"].as_str().is_some_and(|t| t.contains("GB memory")), "{m}");
+        assert!(m["recommended"].as_str().is_some_and(|t| t.contains("16 GB")), "{m}");
+        assert!(["recommended", "minimum", "below"].contains(&m["fits"].as_str().unwrap_or_default()), "{m}");
+    }
+    // Nothing chosen and nothing on the PC: the model recommended for this PC is the one in use.
+    let rec = status.body["recommendedModel"].as_str().ok_or("recommendedModel")?;
+    assert!(ids.contains(&rec));
+    assert_eq!(status.body["modelId"], json!(rec));
     let choose = app
         .call(Method::PUT, "/api/assistant/model/choose", Some(&admin), Some(json!({"id": "tallycheck-trained"})))
         .await?;
@@ -7514,8 +7556,14 @@ async fn assistant_lookups_read_the_books_as_the_person_asking() -> TestResult {
         app._dir.path().join("files"),
         documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
     );
-    let state =
-        AppState::new(app.db.clone(), JwtKeys::new(b"test-secret-test-secret-test-secret!"), files, false, 47800);
+    let state = AppState::new(
+        app.people.clone(),
+        app.db.clone(),
+        JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+        files,
+        false,
+        47800,
+    );
     let user_of = |name: &str| {
         let db = app.db.clone();
         let name = name.to_string();
@@ -7699,5 +7747,718 @@ async fn employee_country_and_identification() -> TestResult {
     // Null clears both.
     let r = app.call(Method::PATCH, &url, Some(&admin), Some(json!({"country": null, "idType": null}))).await?;
     assert_eq!((r.body["country"].clone(), r.body["idType"].clone()), (Value::Null, Value::Null));
+    Ok(())
+}
+
+/// Multiple companies, stage 1: books from before the directory keep signing their people in
+/// after the update (by username or email), the books are registered as the first company, and
+/// a password changed in the app is copied back into the books.
+#[tokio::test]
+async fn books_from_before_the_directory_keep_signing_people_in() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let config = app_core::config::AppConfig {
+        data_dir: dir.path().to_path_buf(),
+        bind: "127.0.0.1:0".parse()?,
+        lan_enabled: false,
+        frontend_dir: None,
+        lan_allowed: vec![],
+        lan_host_names: vec![],
+    };
+    let db = Db::open(&config.database_path()).await?;
+    // An older Tabrix kept its users only in the books.
+    let admin: String =
+        sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Admin'"#).fetch_one(db.read()).await?;
+    sqlx::query(
+        r#"INSERT INTO "users" ("id","username","email","passwordHash","roleId","isActive")
+           VALUES ('6f1c2a0e-1111-4c3d-9e8f-000000000001','owner','owner@example.com',?1,?2,1)"#,
+    )
+    .bind(auth::password::hash("from-the-old-version")?)
+    .bind(&admin)
+    .execute(db.write())
+    .await?;
+    let mut tx = db.begin().await?;
+    database::settings::upsert(&mut tx, "company.name", "Example Trading LLC").await?;
+    tx.commit().await?;
+
+    let files = documents::FileStore::new(
+        dir.path().join("files"),
+        documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
+    );
+    let (people, open) = api_server::server::open_companies(&config, &db, &files).await?;
+    let companies = auth::directory::companies(&people).await?;
+    assert_eq!(companies.len(), 1);
+    assert_eq!((companies[0].name.as_str(), companies[0].folder.as_str()), ("Example Trading LLC", ""));
+
+    let state = AppState::new(
+        people.clone(),
+        db.clone(),
+        JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+        files,
+        false,
+        47800,
+    )
+    .with_companies(open);
+    let app = App { _dir: dir, people, db, router: build_router(state, None) };
+
+    let status = app.call_from("127.0.0.1:50000", HOST, Method::GET, "/api/auth/first-run", None, None).await?;
+    assert_eq!(status.body["needsSetup"], json!(false), "nobody is asked to set the app up again");
+    for name in ["owner", "Owner@Example.com"] {
+        let login = app
+            .call(
+                Method::POST,
+                "/api/auth/login",
+                None,
+                Some(json!({"username": name, "password": "from-the-old-version"})),
+            )
+            .await?;
+        assert_eq!(login.status, StatusCode::OK, "{name}: {}", login.body);
+        assert!(login.body["accessToken"].is_string());
+    }
+
+    // Changing the password goes to the directory and the books' copy alike.
+    let login = app
+        .call(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "owner", "password": "from-the-old-version"})),
+        )
+        .await?;
+    let token = login.body["accessToken"].as_str().ok_or("no token")?.to_string();
+    let id = "6f1c2a0e-1111-4c3d-9e8f-000000000001";
+    let reset = app
+        .call(
+            Method::POST,
+            &format!("/api/users/{id}/reset-password"),
+            Some(&token),
+            Some(json!({"password": "after-the-update"})),
+        )
+        .await?;
+    assert_eq!(reset.status, StatusCode::CREATED, "{}", reset.body);
+    let copy: String = sqlx::query_scalar(r#"SELECT "passwordHash" FROM "users" WHERE "id" = ?1"#)
+        .bind(id)
+        .fetch_one(app.db.read())
+        .await?;
+    assert!(matches!(auth::password::verify("after-the-update", &copy), auth::password::Verified::Match { .. }));
+    let old = app
+        .call(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "owner", "password": "from-the-old-version"})),
+        )
+        .await?;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let new = app
+        .call(Method::POST, "/api/auth/login", None, Some(json!({"username": "owner", "password": "after-the-update"})))
+        .await?;
+    assert_eq!(new.status, StatusCode::OK);
+    Ok(())
+}
+
+/// The names on the customer list of the company `token` opens.
+async fn customer_names(app: &App, token: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let r = app.call(Method::GET, "/api/customers", Some(token), None).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    Ok(r.body.as_array().ok_or("list")?.iter().filter_map(|c| c["name"].as_str().map(str::to_string)).collect())
+}
+
+/// D95 stage 3: two companies on one PC. One sign-in opens either; each request reads and
+/// writes only its own company's books; people see only the companies they work in; the
+/// company opened last opens at the next sign-in; sign-in details shared by several companies
+/// are changed only by an administrator of all of them; switching someone off in one company
+/// leaves the other alone.
+#[tokio::test]
+async fn two_companies_keep_their_books_apart() -> TestResult {
+    let app = App::new().await?;
+    let (owner_a, _) = app.first_admin().await?;
+    let login = |name: &str, password: &str, company: Option<&str>| {
+        let mut body = json!({"username": name, "password": password});
+        if let Some(c) = company {
+            body["companyId"] = json!(c);
+        }
+        app.call(Method::POST, "/api/auth/login", None, Some(body))
+    };
+    let token = |r: &Resp| r.body["accessToken"].as_str().map(str::to_string).ok_or("no token");
+
+    // Company A gets a customer; the owner adds company B and lands in it.
+    let r = app.call(Method::POST, "/api/customers", Some(&owner_a), Some(json!({"name": "Alpha Customer"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let r = app.call(Method::POST, "/api/companies", Some(&owner_a), Some(json!({"name": "  "}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let r = app.call(Method::POST, "/api/companies", Some(&owner_a), Some(json!({"name": "Beta Trading"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let company_b = r.body["id"].as_str().ok_or("id")?.to_string();
+    let owner_b = token(&r)?;
+
+    // Added last, so the next sign-in opens it.
+    let r = app
+        .call(Method::POST, "/api/auth/login", None, Some(json!({"username": "owner", "password": "first-password"})))
+        .await?;
+    let settings =
+        app.call(Method::GET, "/api/settings", Some(r.body["accessToken"].as_str().ok_or("token")?), None).await?;
+    assert_eq!(settings.body["company.name"], json!("Beta Trading"));
+    // B has its own books: the default chart, none of A's customers, its own name.
+    assert!(customer_names(&app, &owner_b.clone()).await?.is_empty());
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&owner_b), None).await?;
+    assert!(accounts.body.as_array().is_some_and(|a| a.iter().any(|x| x["code"] == "1100")), "default chart");
+    let settings = app.call(Method::GET, "/api/settings", Some(&owner_b), None).await?;
+    assert_eq!(settings.body["company.name"], json!("Beta Trading"));
+    let r = app.call(Method::POST, "/api/customers", Some(&owner_b), Some(json!({"name": "Beta Customer"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED);
+    assert_eq!(customer_names(&app, &owner_a.clone()).await?, vec!["Alpha Customer".to_string()]);
+    assert_eq!(customer_names(&app, &owner_b.clone()).await?, vec!["Beta Customer".to_string()]);
+    // The activity log of each company has its own entries.
+    let log_b = app.call(Method::GET, "/api/audit-logs?page=1&limit=50", Some(&owner_b), None).await?;
+    let text_b = log_b.body.to_string();
+    assert!(text_b.contains("Beta Customer") || text_b.contains("customer"), "{text_b}");
+    assert!(!text_b.contains("Alpha Customer"), "A's work is not in B's log");
+
+    // Both companies are listed; switching hands out a token for the other one.
+    let list = app.call(Method::GET, "/api/companies", Some(&owner_a), None).await?;
+    let ids: Vec<&str> = list.body.as_array().ok_or("list")?.iter().filter_map(|c| c["id"].as_str()).collect();
+    assert_eq!(ids.len(), 2, "{}", list.body);
+    assert!(list
+        .body
+        .as_array()
+        .ok_or("list")?
+        .iter()
+        .any(|c| c["id"] == json!(company_b) && c["current"] == json!(false)));
+    let switched = app.call(Method::POST, &format!("/api/companies/{company_b}/open"), Some(&owner_a), None).await?;
+    assert_eq!(switched.status, StatusCode::CREATED, "{}", switched.body);
+    assert_eq!(customer_names(&app, &token(&switched)?).await?, vec!["Beta Customer".to_string()]);
+    // Opened last, so the next sign-in opens B; asking for A opens A.
+    let again = login("owner", "first-password", None).await?;
+    assert_eq!(customer_names(&app, &token(&again)?).await?, vec!["Beta Customer".to_string()]);
+    let into_a = token(&login("owner", "first-password", Some("")).await?)?;
+    assert_eq!(customer_names(&app, &into_a.clone()).await?, vec!["Alpha Customer".to_string()]);
+
+    // A clerk of A only: can't see or open B, can't add companies, and B's token isn't theirs.
+    let viewer: Option<String> =
+        sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Viewer'"#).fetch_optional(app.db.read()).await?;
+    let clerk = auth::users::create_user(
+        &app.people,
+        &app.db,
+        auth::users::CreateUser {
+            username: "clerk".into(),
+            email: None,
+            password: "clerk-pass".into(),
+            role_id: viewer,
+        },
+    )
+    .await?;
+    let clerk_a = token(&login("clerk", "clerk-pass", Some(&company_b)).await?)?;
+    assert_eq!(
+        customer_names(&app, &clerk_a.clone()).await?,
+        vec!["Alpha Customer".to_string()],
+        "not a user of B: A opens"
+    );
+    let list = app.call(Method::GET, "/api/companies", Some(&clerk_a), None).await?;
+    assert_eq!(list.body.as_array().map(Vec::len), Some(1));
+    let r = app.call(Method::POST, &format!("/api/companies/{company_b}/open"), Some(&clerk_a), None).await?;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = app.call(Method::POST, "/api/companies", Some(&clerk_a), Some(json!({"name": "Gamma"}))).await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // The clerk is added to B as well; an administrator of A alone may no longer change the
+    // clerk's password (it is B's too), but may switch them off in A, which leaves B working.
+    let books_b = {
+        let open = auth::directory::memberships(&app.people, &clerk.id).await?;
+        assert_eq!(open.len(), 1);
+        app.people.books().into_iter().find(|(id, _)| *id == company_b).map(|(_, db)| db).ok_or("B open")?
+    };
+    let b_viewer: Option<String> = sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Viewer'"#)
+        .fetch_optional(books_b.read())
+        .await?;
+    auth::users::add_member(&app.people, &books_b, &clerk.id, b_viewer.as_deref()).await?;
+    let admin_a: Option<String> =
+        sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Admin'"#).fetch_optional(app.db.read()).await?;
+    auth::users::create_user(
+        &app.people,
+        &app.db,
+        auth::users::CreateUser {
+            username: "boss".into(),
+            email: None,
+            password: "boss-pass".into(),
+            role_id: admin_a,
+        },
+    )
+    .await?;
+    let boss = token(&login("boss", "boss-pass", None).await?)?;
+    let reset = format!("/api/users/{}/reset-password", clerk.id);
+    let r = app.call(Method::POST, &reset, Some(&boss), Some(json!({"password": "taken-over"}))).await?;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    let r = app.call(Method::POST, &reset, Some(&into_a), Some(json!({"password": "clerk-pass-2"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "an administrator of both companies may: {}", r.body);
+    let clerk_b = token(&login("clerk", "clerk-pass-2", Some(&company_b)).await?)?;
+    assert_eq!(
+        customer_names(&app, &clerk_b.clone()).await?,
+        vec!["Beta Customer".to_string()],
+        "the new password opens B"
+    );
+    let off = app
+        .call(Method::PATCH, &format!("/api/users/{}", clerk.id), Some(&boss), Some(json!({"isActive": false})))
+        .await?;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    assert_eq!(customer_names(&app, &clerk_b).await?, vec!["Beta Customer".to_string()], "still signed in to B");
+    let next = login("clerk", "clerk-pass-2", None).await?;
+    assert_eq!(customer_names(&app, &token(&next)?).await?, vec!["Beta Customer".to_string()], "sign-in opens B now");
+    Ok(())
+}
+
+/// A JSON amount (string or number) in cents.
+fn cents_of(v: &Value) -> i64 {
+    let text = v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+    app_core::money::Money::parse_decimal(&text).map(|m| m.cents()).unwrap_or(i64::MIN)
+}
+
+/// D95 stage 4: each company rounds with its own currency. A yen company and a dollar company
+/// work out the same line at the same moment: whole yen in one, cents in the other; an amount
+/// with cents is refused only where the currency has none.
+#[tokio::test]
+async fn each_company_rounds_with_its_own_currency() -> TestResult {
+    let app = App::new().await?;
+    let (dollars, _) = app.first_admin().await?;
+    let made = app.call(Method::POST, "/api/companies", Some(&dollars), Some(json!({"name": "Tokyo KK"}))).await?;
+    let yen = made.body["accessToken"].as_str().ok_or("token")?.to_string();
+    for (token, currency) in [(&dollars, "USD"), (&yen, "JPY")] {
+        let r =
+            app.call(Method::PATCH, "/api/settings", Some(token), Some(json!({"region.currency": currency}))).await?;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        app.call(Method::POST, "/api/accounts/seed", Some(token), None).await?;
+    }
+    let mut setup = Vec::new();
+    for token in [&dollars, &yen] {
+        let cust =
+            app.call(Method::POST, "/api/customers", Some(token), Some(json!({"name": "Same Customer"}))).await?;
+        let accounts = app.call(Method::GET, "/api/accounts", Some(token), None).await?;
+        let revenue = accounts.body.as_array().ok_or("accounts")?.iter().find(|a| a["code"] == "4000").ok_or("4000")?
+            ["id"]
+            .clone();
+        setup.push((cust.body["id"].clone(), revenue));
+    }
+    let invoice = |customer: &Value, revenue: &Value, price: f64| {
+        json!({"customerId": customer, "date": "2026-04-01",
+               "lines": [{"description": "Paper", "quantity": 2.5, "unitPrice": price, "accountId": revenue}]})
+    };
+    // At the same moment: 2.5 × 999 = 2,497.50 in dollars, ¥2,498 in yen.
+    let (in_dollars, in_yen) = tokio::join!(
+        app.call(Method::POST, "/api/invoices", Some(&dollars), Some(invoice(&setup[0].0, &setup[0].1, 999.0))),
+        app.call(Method::POST, "/api/invoices", Some(&yen), Some(invoice(&setup[1].0, &setup[1].1, 999.0))),
+    );
+    let (in_dollars, in_yen) = (in_dollars?, in_yen?);
+    assert_eq!(in_dollars.status, StatusCode::CREATED, "{}", in_dollars.body);
+    assert_eq!(in_yen.status, StatusCode::CREATED, "{}", in_yen.body);
+    assert_eq!(cents_of(&in_dollars.body["totalAmount"]), 249_750, "{}", in_dollars.body);
+    assert_eq!(cents_of(&in_yen.body["totalAmount"]), 249_800, "{}", in_yen.body);
+
+    // A price with cents: fine in dollars, refused in yen.
+    let cents_ok =
+        app.call(Method::POST, "/api/invoices", Some(&dollars), Some(invoice(&setup[0].0, &setup[0].1, 999.5))).await?;
+    assert_eq!(cents_ok.status, StatusCode::CREATED, "{}", cents_ok.body);
+    let refused =
+        app.call(Method::POST, "/api/invoices", Some(&yen), Some(invoice(&setup[1].0, &setup[1].1, 999.5))).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(refused.body.to_string().contains("whole amount"), "{}", refused.body);
+    // And the dollar company is still in cents after the yen company's work.
+    let again =
+        app.call(Method::POST, "/api/invoices", Some(&dollars), Some(invoice(&setup[0].0, &setup[0].1, 999.0))).await?;
+    assert_eq!(cents_of(&again.body["totalAmount"]), 249_750);
+    Ok(())
+}
+
+/// D95 stage 5: each company has its own backup settings, password and status, its backups are
+/// named apart, and both can share one folder.
+#[tokio::test]
+async fn each_company_backs_up_its_own_books() -> TestResult {
+    let app = App::new().await?;
+    let (first, _) = app.first_admin().await?;
+    let made = app.call(Method::POST, "/api/companies", Some(&first), Some(json!({"name": "Beta Trading"}))).await?;
+    let second = made.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let tag: String = made.body["id"].as_str().ok_or("id")?.chars().take(8).collect();
+    let app = &app;
+    let local = |method: Method, path: &'static str, token: String, body: Option<Value>| async move {
+        app.call_from("127.0.0.1:50000", HOST, method, path, Some(&token), body).await
+    };
+    let shared = tempfile::tempdir()?;
+    let folder = shared.path().to_string_lossy().to_string();
+
+    // The second company has no backup password yet, even though the first has one.
+    let r = local(
+        Method::POST,
+        "/api/system/backup/password",
+        first.clone(),
+        Some(json!({"password": "first backups 2026"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let status = local(Method::GET, "/api/system/backup", second.clone(), None).await?;
+    assert_eq!(status.status, StatusCode::OK, "{}", status.body);
+    assert_eq!(status.body["passwordSet"], json!(false));
+    let first_folder = local(Method::GET, "/api/system/backup", first.clone(), None).await?.body["dataFolder"].clone();
+    assert_ne!(status.body["dataFolder"], first_folder, "each company has its own folder");
+    let r = local(
+        Method::POST,
+        "/api/system/backup/password",
+        second.clone(),
+        Some(json!({"password": "second backups 2026"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+
+    // Both switch automatic backups on into the same folder; each makes its first copy at once.
+    for token in [&first, &second] {
+        let on = json!({"enabled": true, "folder": folder, "keep": 2, "everyDays": 1});
+        let r = local(Method::PUT, "/api/system/backup/settings", token.clone(), Some(on)).await?;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+        assert!(r.body["firstBackup"]["file"].is_string(), "{}", r.body);
+    }
+    let names: Vec<String> = std::fs::read_dir(shared.path().join("scheduled"))?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(names.iter().filter(|n| n.starts_with("Tabrix-backup-")).count(), 1, "{names:?}");
+    assert_eq!(names.iter().filter(|n| n.starts_with(&format!("Tabrix-{tag}-backup-"))).count(), 1, "{names:?}");
+    // Each company's status is its own: changing the second's settings leaves the first's alone.
+    let r = local(Method::PUT, "/api/system/backup/settings", second.clone(), Some(json!({"keep": 5}))).await?;
+    assert_eq!(r.body["keep"], json!(5));
+    let first_status = local(Method::GET, "/api/system/backup", first.clone(), None).await?;
+    assert_eq!(first_status.body["settings"]["keep"], json!(2));
+    Ok(())
+}
+
+/// D95 stage 6: an administrator makes someone who already signs in to another company a user
+/// of theirs too, by email, with a role there; the person keeps their sign-in.
+#[tokio::test]
+async fn someone_from_another_company_is_added_by_email() -> TestResult {
+    let app = App::new().await?;
+    let (first, _) = app.first_admin().await?;
+    let made = app.call(Method::POST, "/api/companies", Some(&first), Some(json!({"name": "Beta Trading"}))).await?;
+    let second = made.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let company_b = made.body["id"].as_str().ok_or("id")?.to_string();
+    // A clerk of the first company only.
+    let r = app
+        .call(
+            Method::POST,
+            "/api/users",
+            Some(&first),
+            Some(json!({"email": "clerk@example.com", "password": "clerk-pass-1"})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    // Making them a new user of the second company is refused: the email is taken on this PC.
+    let r = app
+        .call(
+            Method::POST,
+            "/api/users",
+            Some(&second),
+            Some(json!({"email": "clerk@example.com", "password": "other-pass-1"})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
+
+    let roles = app.call(Method::GET, "/api/roles", Some(&second), None).await?;
+    let viewer =
+        roles.body.as_array().ok_or("roles")?.iter().find(|r| r["name"] == "Viewer").ok_or("Viewer")?["id"].clone();
+    let path = "/api/users/existing";
+    let r = app.call(Method::POST, path, Some(&second), Some(json!({"email": "nobody@example.com"}))).await?;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+    let r = app.call(Method::POST, path, Some(&second), Some(json!({"email": " "}))).await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let added = app
+        .call(Method::POST, path, Some(&second), Some(json!({"email": "CLERK@example.com", "roleId": viewer})))
+        .await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    assert_eq!(added.body["role"]["name"], json!("Viewer"));
+    let again = app.call(Method::POST, path, Some(&second), Some(json!({"email": "clerk@example.com"}))).await?;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.body);
+
+    // The clerk signs in as before and can now open either company, with its own role.
+    let login = app
+        .call(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "clerk@example.com", "password": "clerk-pass-1", "companyId": company_b})),
+        )
+        .await?;
+    let token = login.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let me = app.call(Method::GET, "/api/auth/me", Some(&token), None).await?;
+    assert_eq!(me.body["role"]["name"], json!("Viewer"));
+    let list = app.call(Method::GET, "/api/companies", Some(&token), None).await?;
+    assert_eq!(list.body.as_array().map(Vec::len), Some(2), "{}", list.body);
+    // Logged in the second company's activity log.
+    let log = app.call(Method::GET, "/api/audit-logs?page=1&limit=20", Some(&second), None).await?;
+    assert!(log.body.to_string().contains("Added someone from another company"), "{}", log.body);
+    Ok(())
+}
+
+/// D95 stage 7: a restore replaces the books of the company it is made in. It is staged in that
+/// company's own folder, the other companies see nothing staged, and it says beforehand what the
+/// restored books mean for the people of the other companies.
+#[tokio::test]
+async fn a_restore_is_staged_for_the_open_company_only() -> TestResult {
+    let app = App::new().await?;
+    let (first, _) = app.first_admin().await?;
+    let made = app.call(Method::POST, "/api/companies", Some(&first), Some(json!({"name": "Beta Trading"}))).await?;
+    let second = made.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let app = &app;
+    let local = |method: Method, path: &'static str, token: String, body: Option<Value>| async move {
+        app.call_from("127.0.0.1:50000", HOST, method, path, Some(&token), body).await
+    };
+    let shared = tempfile::tempdir()?;
+    let folder = shared.path().to_string_lossy().to_string();
+
+    // A backup of the second company.
+    let r = local(
+        Method::POST,
+        "/api/system/backup/password",
+        second.clone(),
+        Some(json!({"password": "beta backups 2026"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let r = app.call(Method::POST, "/api/customers", Some(&second), Some(json!({"name": "Before"}))).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let made = local(Method::POST, "/api/system/backup/run", second.clone(), Some(json!({"folder": folder}))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let file = made.body["file"].as_str().ok_or("file")?.to_string();
+
+    // Checked and staged in the second company: nothing to warn about.
+    let r = local(Method::POST, "/api/system/restore/verify", second.clone(), Some(json!({"file": file}))).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["counts"]["users"], json!(1));
+    let r = local(
+        Method::POST,
+        "/api/system/restore/stage",
+        second.clone(),
+        Some(json!({"file": file, "confirm": "RESTORE"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    assert_eq!(r.body["warnings"], json!([]));
+    let beta = local(Method::GET, "/api/system/backup", second.clone(), None).await?;
+    assert!(beta.body["stagedRestore"]["createdAt"].is_string(), "{}", beta.body);
+    let beta_folder = std::path::PathBuf::from(beta.body["dataFolder"].as_str().ok_or("folder")?);
+    assert!(beta_folder.join("restore-staging").join("READY").exists());
+    let main = local(Method::GET, "/api/system/backup", first.clone(), None).await?;
+    assert_eq!(main.body["stagedRestore"], Value::Null, "the first company has nothing staged");
+    let main_folder = std::path::PathBuf::from(main.body["dataFolder"].as_str().ok_or("folder")?);
+    assert!(!main_folder.join("restore-staging").exists());
+    // Cancelled in the second company, it is gone.
+    let r = local(Method::DELETE, "/api/system/restore/stage", second.clone(), None).await?;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    assert!(!beta_folder.join("restore-staging").exists());
+
+    // Books from another PC whose own "owner" is another person: the owner here isn't in them,
+    // and their owner's username is taken by the owner here, who works in the first company.
+    let other = App::new().await?;
+    let (theirs, _) = other.first_admin().await?;
+    let call_other = |method: Method, path: &'static str, body: Option<Value>| {
+        other.call_from("127.0.0.1:50000", HOST, method, path, Some(&theirs), body)
+    };
+    let r = call_other(Method::POST, "/api/system/backup/password", Some(json!({"password": "their backups 2026"})))
+        .await?;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.body);
+    let made = call_other(Method::POST, "/api/system/backup/run", Some(json!({"folder": folder}))).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let their_file = made.body["file"].as_str().ok_or("file")?.to_string();
+    let r = local(
+        Method::POST,
+        "/api/system/restore/stage",
+        second.clone(),
+        Some(json!({"file": their_file, "confirm": "RESTORE"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "this company's password doesn't open it: {}", r.body);
+    let r = local(
+        Method::POST,
+        "/api/system/restore/stage",
+        second.clone(),
+        Some(json!({"file": their_file, "password": "their backups 2026", "confirm": "RESTORE"})),
+    )
+    .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let warnings = r.body["warnings"].as_array().ok_or("warnings")?;
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(warnings[0].as_str().is_some_and(|w| w.starts_with("You are not a user in this backup")));
+    assert!(warnings[1].as_str().is_some_and(|w| w.contains("owner")));
+    Ok(())
+}
+
+/// D95 stage 7: a Claude key opens the company it was made in (and says which); Ask Tabby's
+/// on / off and model are the PC's, whichever company they are set in.
+#[tokio::test]
+async fn claude_keys_open_their_company_and_ask_tabby_settings_are_the_pcs() -> TestResult {
+    let app = App::new().await?;
+    let (first, _) = app.first_admin().await?;
+    let made = app.call(Method::POST, "/api/companies", Some(&first), Some(json!({"name": "Beta Trading"}))).await?;
+    let second = made.body["accessToken"].as_str().ok_or("token")?.to_string();
+    for (token, name) in [(&first, "Alpha Customer"), (&second, "Beta Customer")] {
+        let r = app.call(Method::POST, "/api/customers", Some(token), Some(json!({"name": name}))).await?;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    }
+
+    let r = app
+        .call(Method::POST, "/api/api-keys", Some(&second), Some(json!({"name": "Claude", "canWrite": false})))
+        .await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let key = r.body["key"].as_str().ok_or("key")?.to_string();
+    let get = |path: &'static str| app.call_from("127.0.0.1:50000", HOST, Method::GET, path, Some(key.as_str()), None);
+    let me = get("/api/api-keys/me").await?;
+    assert_eq!(me.body["company"], json!("Beta Trading"), "{}", me.body);
+    let customers = get("/api/customers").await?;
+    let names: Vec<&str> = customers.body.as_array().ok_or("list")?.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(names, vec!["Beta Customer"]);
+    let setup = app.call(Method::GET, "/api/api-keys/setup", Some(&second), None).await?;
+    assert_eq!(setup.body["company"], json!("Beta Trading"));
+    // The first company's key list doesn't hold it.
+    let listed = app.call(Method::GET, "/api/api-keys", Some(&first), None).await?;
+    assert_eq!(listed.body, json!([]));
+
+    // Ask Tabby switched on in the second company is on for the PC (kept with the first company).
+    let r = app
+        .call_from(
+            "127.0.0.1:50000",
+            HOST,
+            Method::PUT,
+            "/api/assistant/preference",
+            Some(&second),
+            Some(json!({"enabled": true})),
+        )
+        .await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let settings = database::settings::find_all(&app.db).await?;
+    assert_eq!(settings.get("assistant.enabled").map(String::as_str), Some("true"));
+    Ok(())
+}
+
+/// D95 stage 7: another PC in the office (LAN mode) signs in, sees the person's companies, opens
+/// either and gets only that company's books; backup and restore stay on the main PC there too.
+#[tokio::test]
+async fn office_pcs_open_any_company_over_the_lan() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = Db::open(&dir.path().join("t.db")).await?;
+    let people = auth::Directory::open(&dir.path().join("directory.db")).await?;
+    let state = lan_app_state(people.clone(), db.clone(), &dir)?.with_data_dir(dir.path().to_path_buf());
+    let app = App { _dir: dir, people, db, router: build_router(state, None) };
+    let (first, _) = app.first_admin().await?;
+    let made = app.call(Method::POST, "/api/companies", Some(&first), Some(json!({"name": "Beta Trading"}))).await?;
+    let second = made.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let company_b = made.body["id"].as_str().ok_or("id")?.to_string();
+    for (token, name) in [(&first, "Alpha Customer"), (&second, "Beta Customer")] {
+        let r = app.call(Method::POST, "/api/customers", Some(token), Some(json!({"name": name}))).await?;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    }
+
+    let (peer, host) = ("192.168.1.20:50000", "192.168.1.10:47800");
+    let login = json!({"username": "owner", "password": "first-password"});
+    let r = app.call_from(peer, host, Method::POST, "/api/auth/login", None, Some(login)).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let lan_b = r.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let names = |r: &Resp| -> Vec<String> {
+        r.body
+            .as_array()
+            .map(|a| a.iter().filter_map(|c| c["name"].as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    // The company opened last (the one just added) opens; the list has both.
+    let r = app.call_from(peer, host, Method::GET, "/api/customers", Some(&lan_b), None).await?;
+    assert_eq!(names(&r), vec!["Beta Customer"]);
+    let r = app.call_from(peer, host, Method::GET, "/api/companies", Some(&lan_b), None).await?;
+    assert_eq!(r.body.as_array().map(Vec::len), Some(2), "{}", r.body);
+    let first_id = r.body.as_array().ok_or("list")?.iter().find(|c| c["id"] != json!(company_b)).ok_or("first")?["id"]
+        .as_str()
+        .ok_or("id")?
+        .to_string();
+    let open = format!("/api/companies/{first_id}/open");
+    let r = app.call_from(peer, host, Method::POST, &open, Some(&lan_b), None).await?;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    let lan_a = r.body["accessToken"].as_str().ok_or("token")?.to_string();
+    let r = app.call_from(peer, host, Method::GET, "/api/customers", Some(&lan_a), None).await?;
+    assert_eq!(names(&r), vec!["Alpha Customer"]);
+    // Backup and restore of either company: the main PC only.
+    for token in [&lan_a, &lan_b] {
+        let r = app.call_from(peer, host, Method::GET, "/api/system/backup", Some(token), None).await?;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
+    Ok(())
+}
+
+/// Dashboard charts: sales by customer, biggest first, the rest summed; drafts don't count;
+/// the reports permission is needed.
+#[tokio::test]
+async fn sales_by_customer_lists_the_biggest_customers_first() -> TestResult {
+    let app = App::new().await?;
+    let (admin, _) = app.first_admin().await?;
+    app.call(Method::POST, "/api/accounts/seed", Some(&admin), None).await?;
+    let accounts = app.call(Method::GET, "/api/accounts", Some(&admin), None).await?;
+    let revenue =
+        accounts.body.as_array().ok_or("accounts")?.iter().find(|a| a["code"] == "4000").ok_or("4000")?["id"].clone();
+    let today = app_core::time::today_local().to_string();
+    for (name, amount, post) in
+        [("Small", 100, true), ("Big", 900, true), ("Middle", 400, true), ("Draft only", 5000, false)]
+    {
+        let c = app.call(Method::POST, "/api/customers", Some(&admin), Some(json!({"name": name}))).await?;
+        let inv = app
+            .call(
+                Method::POST,
+                "/api/invoices",
+                Some(&admin),
+                Some(json!({"customerId": c.body["id"], "date": today,
+                    "lines": [{"description": "Work", "quantity": 1, "unitPrice": amount, "accountId": revenue}]})),
+            )
+            .await?;
+        assert_eq!(inv.status, StatusCode::CREATED, "{}", inv.body);
+        if post {
+            let id = inv.body["id"].as_str().ok_or("id")?;
+            app.call(Method::POST, &format!("/api/invoices/{id}/post"), Some(&admin), None).await?;
+        }
+    }
+    let r = app.call(Method::GET, "/api/reports/sales-by-customer?limit=2", Some(&admin), None).await?;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let names: Vec<&str> =
+        r.body["customers"].as_array().ok_or("list")?.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(names, vec!["Big", "Middle"]);
+    assert_eq!(r.body["customers"][0]["total"], json!(900));
+    assert_eq!(
+        (r.body["otherCount"].clone(), r.body["otherTotal"].clone(), r.body["total"].clone()),
+        (json!(1), json!(100), json!(1400))
+    );
+    let bad = app.call(Method::GET, "/api/reports/sales-by-customer?limit=0", Some(&admin), None).await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+
+    let roles = app.call(Method::GET, "/api/roles", Some(&admin), None).await?;
+    let no_reports = roles
+        .body
+        .as_array()
+        .ok_or("roles")?
+        .iter()
+        .find(|r| {
+            r["name"] != "Admin" && !r["permissions"].as_array().is_some_and(|p| p.iter().any(|x| x == "reports"))
+        })
+        .map(|r| r["id"].clone());
+    if let Some(role) = no_reports {
+        let u = app
+            .call(
+                Method::POST,
+                "/api/users",
+                Some(&admin),
+                Some(json!({"username": "noreports", "password": "no-reports-1", "roleId": role})),
+            )
+            .await?;
+        assert_eq!(u.status, StatusCode::CREATED, "{}", u.body);
+        let t = app
+            .call(
+                Method::POST,
+                "/api/auth/login",
+                None,
+                Some(json!({"username": "noreports", "password": "no-reports-1"})),
+            )
+            .await?;
+        let token = t.body["accessToken"].as_str().ok_or("token")?;
+        let r = app.call(Method::GET, "/api/reports/sales-by-customer", Some(token), None).await?;
+        assert_eq!(r.status, StatusCode::FORBIDDEN);
+    }
     Ok(())
 }

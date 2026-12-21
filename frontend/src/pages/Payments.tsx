@@ -8,15 +8,18 @@ import StatusBadge from '../components/StatusBadge';
 import { taxOf, useTaxCodes } from '../lib/taxes';
 import { money, moneyIn } from '../lib/money';
 import { fmtDate, region, todayIso } from '../lib/region';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from '../lib/toast';
 import Dialog from '../components/desktop/Dialog';
 import TxnLink from '../components/TxnLink';
+import ActionMenu from '../components/ActionMenu';
+import SummaryCards, { readAllPages, type SummaryCard } from '../components/SummaryCards';
+import { periodRange } from '../components/PeriodPicker';
 
 interface Payment {
   id: string; paymentNumber: string; type: string; date: string; amount: number; paymentMethod: string; status: string;
   withholdingAmount?: string; currency?: string | null; exchangeRate?: number; baseAmount?: string; exchangeDifference?: string;
-  payableAccountId?: string | null; invoiceId?: string | null; billId?: string | null;
+  payableAccountId?: string | null; invoiceId?: string | null; billId?: string | null; journalEntryId?: string | null;
 }
 
 /** An invoice or bill as the payments list names it. */
@@ -38,6 +41,9 @@ export default function Payments() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [cards, setCards] = useState<SummaryCard[] | null>(null);
+  const navigate = useNavigate();
   const limit = 10;
 
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -103,9 +109,30 @@ export default function Payments() {
       setRows(r.data.data);
       setTotal(r.data.total);
       setTotalPages(r.data.totalPages);
-    });
+    }).finally(() => setLoaded(true));
 
   useEffect(() => { load(); }, [page]);
+
+  /** Money in and out this month and this financial year, in the home currency; voids left out. */
+  useEffect(() => {
+    readAllPages<Payment>('/payments').then((all) => {
+      const live = all.filter((p) => p.status !== 'VOID');
+      const home = (p: Payment) => Number(p.baseAmount ?? p.amount);
+      const within = (range: [string, string] | null, type: string) => {
+        const l = live.filter((p) => p.type === type && range && p.date >= range[0] && p.date <= range[1]);
+        return { sum: l.reduce((t, p) => t + home(p), 0), n: l.length };
+      };
+      const month = periodRange('this-month');
+      const year = periodRange('year-to-date');
+      const inM = within(month, 'AR'); const outM = within(month, 'AP'); const inY = within(year, 'AR'); const outY = within(year, 'AP');
+      const n = (k: number) => `${k} payment${k === 1 ? '' : 's'}`;
+      setCards([
+        { label: 'Received this month', value: money(inM.sum), note: n(inM.n), tone: inM.sum > 0 ? 'good' : undefined },
+        { label: 'Paid out this month', value: money(outM.sum), note: n(outM.n) },
+        { label: 'Financial year to date', value: money(inY.sum - outY.sum), note: `${money(inY.sum)} in · ${money(outY.sum)} out`, tone: inY.sum - outY.sum < 0 ? 'bad' : undefined },
+      ]);
+    }).catch(() => setCards([]));
+  }, [rows]);
   const loadDocuments = () => {
     // "Receive payment" on an invoice / "Pay bill" on a bill opens the form for that document.
     const openFor = (kind: 'invoice' | 'bill', docs: OpenDoc[]) => {
@@ -182,10 +209,11 @@ export default function Payments() {
         invoiceId: form.type === 'AR' ? form.invoiceId : undefined,
         billId:    form.type === 'AP' ? form.billId    : undefined,
       };
-      await api.post('/payments', payload);
+      const { data: saved } = await api.post('/payments', payload);
       setShowForm(false);
       setForm(blankForm());
-      toast('Payment recorded');
+      toast(`Payment ${saved?.paymentNumber ?? ''} recorded`.replace('  ', ' '), 'success',
+        saved?.journalEntryId ? [{ label: 'View', onClick: () => navigate(`/ledger/entries/${saved.journalEntryId}`) }] : undefined);
       loadDocuments();
       load(1); setPage(1);
     } catch (err: any) {
@@ -302,7 +330,10 @@ export default function Payments() {
         </div>
       )}
 
-      <Table data={rows} columns={[
+      {!showForm && cards?.length !== 0 && <SummaryCards cards={cards} testId="payment-summary" />}
+      <Table data={rows} loading={!loaded}
+        empty={{ title: 'No payments yet', text: 'Record money a customer paid you or money you paid a vendor. Use Receive payment on an invoice or Pay bill on a bill to fill it in for you.', action: { label: '+ Record Payment', onClick: () => setShowForm(true) } }}
+        columns={[
         { header: '#',      accessor: (r) => <TxnLink entryId={(r as { journalEntryId?: string }).journalEntryId}>{r.paymentNumber}</TxnLink> },
         { header: 'Type',   accessor: (r) => {
           if (!r.payableAccountId) return TYPE_LABEL[r.type] ?? r.type;
@@ -317,8 +348,11 @@ export default function Payments() {
         { header: 'In the books', accessor: (r) => (r.currency || Number(r.exchangeRate ?? 1) !== 1 ? `${money(Number(r.baseAmount))} @ ${r.exchangeRate}` : '') },
         { header: 'Exchange', accessor: (r) => (Number(r.exchangeDifference ?? 0) ? money(-Number(r.exchangeDifference) * (r.type === 'AR' ? 1 : -1)) : '') },
         { header: 'Status', accessor: (r) => <StatusBadge status={r.status ?? 'POSTED'} /> },
-        { header: 'Actions', accessor: (r) => r.status !== 'VOID' && (
-          <button onClick={() => setVoiding(r)} className="btn-link" style={{ color: '#dc2626' }}>Void</button>
+        { header: '', accessor: (r) => (
+          <ActionMenu items={[
+            ...(r.journalEntryId ? [{ label: 'View transaction', onSelect: () => navigate(`/ledger/entries/${r.journalEntryId}`) }] : []),
+            ...(r.status !== 'VOID' ? [{ label: 'Void', onSelect: () => setVoiding(r), danger: true }] : []),
+          ]} />
         ) },
       ]} />
       <Pagination page={page} totalPages={totalPages} total={total} limit={limit} onPage={(p) => { setPage(p); load(p); }} />

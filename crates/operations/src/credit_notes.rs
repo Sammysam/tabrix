@@ -290,11 +290,15 @@ pub async fn create(db: &Db, dto: CreateNote, scope: &Scope) -> AppResult<Credit
     };
     // D30: in the home currency at the document's own rate, so no exchange difference arises;
     // a note that clears the document takes exactly what is left as booked.
-    let base_amount =
-        if dto.amount == t.outstanding { t.base_outstanding } else { crate::fx::to_base(dto.amount, t.rate)? };
+    let rounding = crate::fx::rounding(&mut tx).await?;
+    let base_amount = if dto.amount == t.outstanding {
+        t.base_outstanding
+    } else {
+        crate::fx::to_base(dto.amount, t.rate, rounding)?
+    };
     let mut base_parts = Vec::new();
     for p in &parts {
-        base_parts.push(crate::tax::TaxPart { amount: crate::fx::to_base(p.amount, t.rate)?, ..p.clone() });
+        base_parts.push(crate::tax::TaxPart { amount: crate::fx::to_base(p.amount, t.rate, rounding)?, ..p.clone() });
     }
     let base_tax = base_parts.iter().try_fold(Money::ZERO, |s, p| s.checked_add(p.amount)).ok_or_else(overflow)?;
     let mut net = base_amount.checked_sub(base_tax).ok_or_else(overflow)?;

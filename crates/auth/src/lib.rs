@@ -2,6 +2,7 @@
 //! users / roles services (reference `auth`, `users`, `roles` modules).
 
 pub mod api_keys;
+pub mod directory;
 pub mod jwt;
 pub mod password;
 pub mod recovery;
@@ -11,6 +12,7 @@ pub mod throttle;
 pub mod totp;
 pub mod users;
 
+pub use directory::Directory;
 pub use jwt::{Claims, JwtKeys, Stage};
 pub use roles::Role;
 pub use users::User;

@@ -265,6 +265,13 @@ pub fn summarize(method: &str, path: &str) -> String {
             _ => "Changed system settings".into(),
         };
     }
+    // D95: several companies on one PC.
+    if resource == "users" && last == "existing" {
+        return "Added someone from another company".into();
+    }
+    if resource == "companies" {
+        return if last == "open" { "Opened another company" } else { "Added a company" }.into();
+    }
     // D59: moving books in from another system.
     if resource == "conversions" {
         return if last == "reverse" { "Reversed a book conversion" } else { "Moved books in from another system" }
@@ -278,6 +285,18 @@ pub fn summarize(method: &str, path: &str) -> String {
             ("POST", _) => "Made an invoice recurring",
             ("DELETE", _) => "Stopped a recurring invoice",
             _ => "Changed a recurring invoice",
+        }
+        .into();
+    }
+    // D86 / D94: Ask Tabby's settings and model (chats are never logged).
+    if resource == "assistant" {
+        return match (method, last) {
+            (_, "preference") => "Changed the Ask Tabby setting",
+            (_, "choose") => "Chose the Ask Tabby model",
+            (_, "download") => "Started the Ask Tabby model download",
+            (_, "cancel") => "Cancelled the Ask Tabby model download",
+            ("DELETE", _) => "Removed the Ask Tabby model",
+            _ => "Changed Ask Tabby",
         }
         .into();
     }

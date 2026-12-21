@@ -3,6 +3,8 @@ import api, { errMsg } from '../../api/client';
 import PageHeader from '../../components/PageHeader';
 import { money } from '../../lib/money';
 import { fmtDate, todayIso } from '../../lib/region';
+import { BarChart, ChartCard } from '../../components/Charts';
+import { CHART } from '../../lib/charts';
 
 /**
  * D26: what to report to the tax office for a period — per tax code, sales and the tax charged
@@ -64,6 +66,19 @@ export default function TaxReturn() {
         const claimed = data.totals.inputTax !== 0 || !inCosts;
         return (
         <div className="space-y-3 max-w-5xl">
+          {(Number(data.totals.outputTax) !== 0 || Number(data.totals.inputTax) !== 0) && (
+            <ChartCard title="Tax collected and paid" note={data.netTax >= 0 ? `To pay: ${money(data.netTax)}` : `To reclaim: ${money(-data.netTax)}`} className="max-w-3xl" testId="tax-chart">
+              <BarChart
+                label="Tax charged on sales, tax paid on purchases, and the difference"
+                height={150}
+                categories={['Charged on sales', 'Paid on purchases', data.netTax >= 0 ? 'To pay' : 'To reclaim']}
+                series={[{
+                  name: 'Tax', color: CHART.revenue, colors: [CHART.revenue, CHART.expenses, data.netTax >= 0 ? CHART.loss : CHART.profit],
+                  values: [Number(data.totals.outputTax), Number(data.totals.inputTax), Math.abs(Number(data.netTax))],
+                }]}
+              />
+            </ChartCard>
+          )}
           <table className="report-table">
             <thead>
               <tr>

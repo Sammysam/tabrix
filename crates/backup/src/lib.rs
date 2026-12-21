@@ -92,6 +92,49 @@ impl From<app_core::secrets::SecretError> for BackupError {
 
 pub type BackupResult<T> = Result<T, BackupError>;
 
+/// D95: whose books a backup is of. Each company keeps its files, its backup settings and status
+/// and its backup password in its own folder (`home`: the data folder for the first company,
+/// `companies/<id>` for the others); the file-encryption key is the installation's
+/// (`storage_key_dir`). `tag` names the company's backup files apart from the others' (empty
+/// for the first company, whose files keep their usual names), so removing old scheduled copies
+/// never touches another company's backups, even in a shared folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Company {
+    pub home: std::path::PathBuf,
+    pub storage_key_dir: std::path::PathBuf,
+    pub tag: String,
+}
+
+impl Company {
+    /// The books in the data folder (the only company before D95).
+    pub fn installation(data_dir: &std::path::Path) -> Company {
+        Company { home: data_dir.to_path_buf(), storage_key_dir: data_dir.join("secrets"), tag: String::new() }
+    }
+
+    /// Where the company's backup password is kept.
+    pub fn secrets(&self) -> std::path::PathBuf {
+        self.home.join("secrets")
+    }
+
+    /// The start of the names of this company's new backup files.
+    pub fn file_prefix(&self) -> String {
+        if self.tag.is_empty() {
+            create::FILE_PREFIX.to_string()
+        } else {
+            format!("Tabrix-{}-backup-", self.tag)
+        }
+    }
+
+    /// Every name start this company's backup files have had (old names for the first company).
+    pub fn file_prefixes(&self) -> Vec<String> {
+        let mut all = vec![self.file_prefix()];
+        if self.tag.is_empty() {
+            all.extend(create::LEGACY_FILE_PREFIXES.iter().map(|p| (*p).to_string()));
+        }
+        all
+    }
+}
+
 /// Tables counted in the manifest and the restore summary.
 pub const COUNTED_TABLES: &[&str] = &[
     "users",

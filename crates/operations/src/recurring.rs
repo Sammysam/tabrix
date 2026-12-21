@@ -7,7 +7,7 @@
 
 use crate::invoices::{self, CreateInvoice, LineInput, Scope};
 use app_core::ids::new_id;
-use app_core::money::Money;
+use app_core::money::{Money, Rounding};
 use app_core::time::now_iso;
 use app_core::{AppError, AppResult};
 use chrono::{Days, Months, NaiveDate};
@@ -127,11 +127,11 @@ impl Template {
     }
 
     /// The total of one invoice made from it, worked out as an invoice would (tax included).
-    fn total_hint(&self) -> i64 {
+    fn total_hint(&self, rounding: Rounding) -> i64 {
         self.lines
             .iter()
             .map(|l| {
-                Money::line_amount(Money::from_cents(l.quantity), Money::from_cents(l.unit_price))
+                Money::line_amount(Money::from_cents(l.quantity), Money::from_cents(l.unit_price), rounding)
                     .map(|m| m.cents() - l.discount)
                     .unwrap_or(0)
             })
@@ -189,6 +189,8 @@ pub struct Recurring {
     pub made: i64,
     pub drafts: i64,
     pub customer_name: Option<String>,
+    /// How the company rounds amounts (D29 / D95), for the total of one invoice it makes.
+    pub rounding: Rounding,
 }
 
 impl Recurring {
@@ -200,7 +202,7 @@ impl Recurring {
             "customerId": self.template.customer_id,
             "customerName": self.customer_name.clone().or_else(|| self.template.bill_to_name.clone()),
             "currency": self.template.currency,
-            "amount": crate::money_str(Money::from_cents(self.template.total_hint())),
+            "amount": crate::money_str(Money::from_cents(self.template.total_hint(self.rounding))),
             "pricesIncludeTax": self.template.prices_include_tax,
             "hasTax": self.template.lines.iter().any(|l| l.tax_code_id.is_some()),
             "lineCount": self.template.lines.len(),
@@ -251,6 +253,7 @@ fn from_row(r: &SqliteRow) -> AppResult<Recurring> {
         made: r.try_get("made")?,
         drafts: r.try_get("drafts")?,
         customer_name: r.try_get("customerName")?,
+        rounding: Rounding::CENTS,
     })
 }
 
@@ -260,7 +263,9 @@ async fn load(conn: &mut SqliteConnection, id: &str) -> AppResult<Option<Recurri
             .bind(id)
             .fetch_optional(&mut *conn)
             .await?;
-    row.as_ref().map(from_row).transpose()
+    let rounding = crate::fx::rounding(conn).await?;
+    let found = row.as_ref().map(from_row).transpose()?;
+    Ok(found.map(|r| Recurring { rounding, ..r }))
 }
 
 fn not_found(id: &str) -> AppError {
@@ -283,7 +288,8 @@ pub async fn find_all(db: &Db, scope: &Scope) -> AppResult<Vec<Recurring>> {
     );
     let rows =
         sqlx::query(sqlx::AssertSqlSafe(sql)).bind(scope.sees_all).bind(&scope.user_id).fetch_all(&mut *conn).await?;
-    rows.iter().map(from_row).collect()
+    let rounding = crate::fx::rounding(&mut conn).await?;
+    rows.iter().map(|r| from_row(r).map(|r| Recurring { rounding, ..r })).collect()
 }
 
 /// How many invoices made by schedules the person can see are still waiting as drafts.

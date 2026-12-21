@@ -30,12 +30,12 @@ fn rate_json(rate: i64) -> Value {
 
 /// D30: a document-currency amount in the home currency at `rate` (hundred-millionths),
 /// rounded as the document's entry was.
-fn to_base(amount: Money, rate: i64) -> AppResult<Money> {
+fn to_base(amount: Money, rate: i64, rounding: app_core::money::Rounding) -> AppResult<Money> {
     const ONE: i128 = 100_000_000;
     if i128::from(rate) == ONE {
         return Ok(amount);
     }
-    let step = i128::from(app_core::money::rounding_step());
+    let step = i128::from(rounding.step());
     let (n, d) = (i128::from(amount.cents()) * i128::from(rate), ONE * step);
     let (q, r) = (n / d, n % d);
     let units = if 2 * r.abs() >= d { q + n.signum() } else { q };
@@ -135,6 +135,12 @@ impl Sums {
 pub async fn tax_return(conn: &mut SqliteConnection, date_from: &str, date_to: &str) -> AppResult<Value> {
     let from = (!date_from.is_empty()).then_some(date_from);
     let to = (!date_to.is_empty()).then_some(date_to);
+    // D29 / D95: this company's rounding, from its own currency.
+    let currency: Option<String> =
+        sqlx::query_scalar(r#"SELECT "value" FROM "settings" WHERE "key" = 'region.currency'"#)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let rounding = app_core::money::Rounding::for_currency(currency.as_deref().unwrap_or_default());
     let rows = sqlx::query(MOVEMENTS).bind(from).bind(to).fetch_all(&mut *conn).await?;
 
     let mut by_code: BTreeMap<Option<String>, Sums> = BTreeMap::new();
@@ -145,8 +151,8 @@ pub async fn tax_return(conn: &mut SqliteConnection, date_from: &str, date_to: &
         let line: String = r.try_get("line")?;
         let code: Option<String> = r.try_get("code")?;
         let rate: i64 = r.try_get("rate")?;
-        let net = to_base(Money::from_cents(r.try_get("net")?), rate)?;
-        let tax = to_base(Money::from_cents(r.try_get("tax")?), rate)?;
+        let net = to_base(Money::from_cents(r.try_get("net")?), rate, rounding)?;
+        let tax = to_base(Money::from_cents(r.try_get("tax")?), rate, rounding)?;
         let recoverable = r.try_get::<i64, _>("recoverable")? == 1;
         let row = by_code.entry(code).or_default();
         row.add_net(&side, net)?;
@@ -185,7 +191,7 @@ pub async fn tax_return(conn: &mut SqliteConnection, date_from: &str, date_to: &
     for r in sqlx::query(WITHHELD).bind(from).bind(to).fetch_all(&mut *conn).await? {
         let side: String = r.try_get("side")?;
         let code: Option<String> = r.try_get("code")?;
-        let amount = to_base(Money::from_cents(r.try_get("amount")?), r.try_get("rate")?)?;
+        let amount = to_base(Money::from_cents(r.try_get("amount")?), r.try_get("rate")?, rounding)?;
         let slot = withheld.entry(code.unwrap_or_default()).or_insert((Money::ZERO, Money::ZERO));
         if side == "AR" {
             slot.0 = add(slot.0, amount)?;

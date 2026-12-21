@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, ShieldCheck } from 'lucide-react';
+import { Building2, Download, ShieldCheck } from 'lucide-react';
 
 declare const __APP_VERSION__: string;
 
@@ -14,10 +14,13 @@ interface StatusBarProps {
   onUpdate: () => void;
   /** D78: the version cell opens "What's new". */
   onVersion: () => void;
+  /** D95: the open company's name; clicking it lists the companies to switch to. */
+  company: string;
+  onCompany: () => void;
 }
 
 /** Bottom strip: where you are, who is signed in, the server link, Caps Lock and the date. */
-export default function StatusBar({ location, user, role, offerTwoFactor, onTwoFactor, updateVersion, onUpdate, onVersion }: StatusBarProps) {
+export default function StatusBar({ location, user, role, offerTwoFactor, onTwoFactor, updateVersion, onUpdate, onVersion, company, onCompany }: StatusBarProps) {
   const [online, setOnline] = useState(true);
   const [caps, setCaps] = useState(false);
 
@@ -64,13 +67,23 @@ export default function StatusBar({ location, user, role, offerTwoFactor, onTwoF
         <button
           type="button"
           onClick={onTwoFactor}
-          className="desk-status-cell desk-status-btn"
+          className="desk-status-cell desk-status-btn desk-status-quiet"
           title="Optional: ask for a code from your phone at every sign-in"
         >
           <ShieldCheck size={12} />
           Turn on 2FA
         </button>
       )}
+      <button
+        type="button"
+        onClick={onCompany}
+        className="desk-status-cell desk-status-btn max-w-[16rem]"
+        title="The company open in this window. Click to switch company."
+        data-testid="company-switcher"
+      >
+        <Building2 size={12} />
+        <span className="truncate">{company || 'Company'}</span>
+      </button>
       <span className="desk-status-cell">
         {user} ({role || 'No role'})
       </span>

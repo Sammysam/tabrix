@@ -21,6 +21,7 @@ import { region } from '../lib/region';
 import { isMoney } from '../lib/accountChoices';
 import { askConfirm } from '../lib/confirm';
 import { fmtDate } from '../lib/region';
+import { ChartCard, DonutChart } from '../components/Charts';
 
 const EMPTY_COMPANY: CompanyDetails = {
   companyName: null, epfRegNo: null, etfRegNo: null, careOf: null,
@@ -441,6 +442,27 @@ export default function PayrollRun() {
             </div>
           </form>
         </div>
+      )}
+
+      {run.lines.length > 0 && (
+        <ChartCard title="Where the payroll cost goes" note={`Cost to the company: ${rs(run.costToCompanyTotal)}`} className="mb-3 max-w-3xl" testId="payroll-chart">
+          <DonutChart
+            label="Net pay, deductions and employer contributions"
+            centre="Cost"
+            max={8}
+            format={(v) => rs(v)}
+            slices={[
+              { label: 'Net pay', value: n(run.netTotal) },
+              { label: 'EPF (employee 8%)', value: n(run.epfEmployeeTotal) },
+              { label: 'PAYE', value: n(run.payeTotal) },
+              { label: 'Stamp duty and welfare', value: n(run.stampDutyTotal) + n(run.welfareTotal) },
+              { label: 'Loans and advances', value: n(run.loanRecoveryTotal) + n(run.salaryAdvanceTotal) },
+              { label: 'Other deductions', value: n(run.otherDeductionsTotal) },
+              { label: 'EPF (employer 12%)', value: n(run.epfEmployerTotal) },
+              { label: 'ETF (employer 3%)', value: n(run.etfTotal) },
+            ]}
+          />
+        </ChartCard>
       )}
 
       <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white shadow-sm">

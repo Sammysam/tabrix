@@ -6,6 +6,7 @@ import Dialog from '../desktop/Dialog';
 import { toast } from '../../lib/toast';
 import { fmtDate } from '../../lib/region';
 import { keyLabel } from '../../lib/platform';
+import { listCompanies } from '../../lib/companies';
 
 /**
  * D41: Claude (MCP). A key lets Claude, on this PC, read the books as the user who made it —
@@ -17,7 +18,7 @@ interface Key {
   id: string; name: string; username?: string | null; prefix: string; canWrite: boolean;
   createdAt: string; lastUsedAt?: string | null; revokedAt?: string | null;
 }
-interface Setup { mcpPath?: string | null; mcpFound: boolean; apiUrl: string }
+interface Setup { mcpPath?: string | null; mcpFound: boolean; apiUrl: string; company?: string }
 
 async function copy(text: string, what: string) {
   try {
@@ -37,11 +38,14 @@ export default function ClaudePanel({ onBack }: { onBack: () => void }) {
   const [made, setMade] = useState<{ key: string; name: string } | null>(null);
   const [revoking, setRevoking] = useState<Key | null>(null);
   const [busy, setBusy] = useState(false);
+  /** D95: more than one company on this PC, so each company's key needs its own connector name. */
+  const [several, setSeveral] = useState(false);
 
   const load = () => api.get('/api-keys').then((r) => setKeys(r.data)).catch(() => {});
   useEffect(() => {
     load();
     api.get('/api-keys/setup').then((r) => setSetup(r.data)).catch(() => {});
+    listCompanies().then((c) => setSeveral(c.length > 1)).catch(() => {});
   }, []);
 
   const create = async () => {
@@ -75,11 +79,14 @@ export default function ClaudePanel({ onBack }: { onBack: () => void }) {
   };
 
   const exe = setup?.mcpPath ?? 'C:\\Users\\<you>\\AppData\\Local\\Tabrix\\tabrix-mcp.exe';
+  // With several companies, "tabrix-<company>" keeps one company's connection from replacing another's.
+  const slug = (setup?.company ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+  const server = several && slug ? `tabrix-${slug}` : 'tabrix';
   const desktopConfig = (key: string) => JSON.stringify({
-    mcpServers: { tabrix: { command: exe, env: { TABRIX_API_KEY: key, TABRIX_API_URL: setup?.apiUrl ?? 'http://127.0.0.1:47800' } } },
+    mcpServers: { [server]: { command: exe, env: { TABRIX_API_KEY: key, TABRIX_API_URL: setup?.apiUrl ?? 'http://127.0.0.1:47800' } } },
   }, null, 2);
   const codeCommand = (key: string) =>
-    `claude mcp add tabrix -e TABRIX_API_KEY=${key} -e TABRIX_API_URL=${setup?.apiUrl ?? 'http://127.0.0.1:47800'} -- "${exe}"`;
+    `claude mcp add ${server} -e TABRIX_API_KEY=${key} -e TABRIX_API_URL=${setup?.apiUrl ?? 'http://127.0.0.1:47800'} -- "${exe}"`;
   const live = keys.filter((k) => !k.revokedAt);
 
   return (
@@ -102,6 +109,7 @@ export default function ClaudePanel({ onBack }: { onBack: () => void }) {
           <h3 className="text-sm font-semibold text-gray-800">Keys</h3>
           <button className="btn btn-primary ml-auto" onClick={() => { setName('Claude'); setCanWrite(false); setCreating(true); }}>+ New key</button>
         </div>
+        {several && setup?.company && <p className="text-xs text-gray-600 mb-2" data-testid="key-company">Keys made here open <b>{setup.company}</b> only. For another company, open it and make a key there.</p>}
         {keys.length === 0 ? <p className="text-sm text-gray-500">No keys yet.</p> : (
           <table className="min-w-full text-sm" data-testid="api-keys">
             <thead><tr className="text-left text-xs text-gray-500 border-b">

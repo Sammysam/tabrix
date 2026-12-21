@@ -16,8 +16,7 @@ pub mod woocommerce;
 use app_core::{AppError, AppResult};
 use database::Db;
 use serde_json::{Map, Value};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connector {
@@ -121,43 +120,39 @@ async fn run_sync(
     common::apply(db, c, &cfg, fetched, &since, created_by, may_create_customers).await
 }
 
-/// The background loop: each connector with automatic sync on, once an hour.
-pub fn spawn(db: Db, data_dir: PathBuf) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(120)).await;
-        loop {
-            for c in Connector::ALL {
-                let cfg = match common::load_config(&db, c).await {
-                    Ok(cfg) => cfg,
-                    Err(e) => {
-                        tracing::error!("{} settings unreadable: {}", c.label(), e.user_message());
-                        continue;
-                    }
-                };
-                if !cfg.auto_sync || cfg.remote_id.is_none() || !common::connected(&data_dir, c) {
-                    continue;
-                }
-                match sync(&db, &data_dir, c, None, true).await {
-                    Ok(r) => {
-                        tracing::info!(detail = %r["name"], "automatic {} sync", c.label());
-                        audit::record(
-                            &db,
-                            audit::NewEntry {
-                                user_id: None,
-                                username: Some("system".into()),
-                                action: format!("Synced with {} (automatic)", c.label()),
-                                method: None,
-                                path: None,
-                                status_code: None,
-                                detail: r["name"].as_str().map(str::to_string),
-                            },
-                        )
-                        .await;
-                    }
-                    Err(e) => tracing::warn!("automatic {} sync failed: {}", c.label(), e.user_message()),
-                }
+/// One automatic pass over a company's connectors: each one connected with automatic sync on
+/// is synced. `home` is the company's own folder, where its connection keys are kept (D95: the
+/// data folder for the first company). The app runs it for every company once an hour.
+pub async fn sync_due(db: &Db, home: &Path) {
+    for c in Connector::ALL {
+        let cfg = match common::load_config(db, c).await {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                tracing::error!("{} settings unreadable: {}", c.label(), e.user_message());
+                continue;
             }
-            tokio::time::sleep(Duration::from_secs(3600)).await;
+        };
+        if !cfg.auto_sync || cfg.remote_id.is_none() || !common::connected(home, c) {
+            continue;
         }
-    })
+        match sync(db, home, c, None, true).await {
+            Ok(r) => {
+                tracing::info!(detail = %r["name"], "automatic {} sync", c.label());
+                audit::record(
+                    db,
+                    audit::NewEntry {
+                        user_id: None,
+                        username: Some("system".into()),
+                        action: format!("Synced with {} (automatic)", c.label()),
+                        method: None,
+                        path: None,
+                        status_code: None,
+                        detail: r["name"].as_str().map(str::to_string),
+                    },
+                )
+                .await;
+            }
+            Err(e) => tracing::warn!("automatic {} sync failed: {}", c.label(), e.user_message()),
+        }
+    }
 }

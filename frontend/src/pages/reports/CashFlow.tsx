@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import PeriodPicker from '../../components/PeriodPicker';
 import { useSearchParams } from 'react-router-dom';
 import api, { errMsg } from '../../api/client';
 import PageHeader from '../../components/PageHeader';
@@ -8,6 +9,7 @@ import { AccountLink, ReportTable, type ReportRow } from '../../components/Repor
 import type { AccountRef } from '../../lib/reportRows';
 import { isMoney } from '../../lib/accountChoices';
 import { fiscalYearStart, fmtDate, todayIso } from '../../lib/region';
+import { ChartCard, WaterfallChart } from '../../components/Charts';
 
 /**
  * D24: where the cash came from and went, straight from the ledger. Each cash movement is
@@ -91,6 +93,7 @@ export default function CashFlow() {
         subtitle={data ? `${fmtDate(ran.dateFrom)} – ${fmtDate(ran.dateTo)} · money in is positive, money out negative` : undefined}
         action={
           <div className="flex gap-2 items-center">
+            <PeriodPicker className="!w-44" from={dateFrom} to={dateTo} onChange={(f, t) => { setDateFrom(f); setDateTo(t); }} />
             <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="!w-40" aria-label="From" />
             <span className="text-gray-500 text-sm">to</span>
             <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="!w-40" aria-label="To" />
@@ -116,6 +119,19 @@ export default function CashFlow() {
 
       {data && (
         <div className="max-w-3xl space-y-3">
+          {/* D96: on screen only; Export keeps writing the tables below. */}
+          <ChartCard title="How cash moved" note={`${fmtDate(ran.dateFrom)} – ${fmtDate(ran.dateTo)}`} testId="cashflow-chart">
+            <WaterfallChart
+              label="Cash at the start, the change from operating, investing and financing activities, and cash at the end"
+              steps={[
+                { label: 'Cash at the start', value: Number(data.openingCash), total: true },
+                { label: 'Operating', value: Number(data.operating.total) },
+                { label: 'Investing', value: Number(data.investing.total) },
+                { label: 'Financing', value: Number(data.financing.total) },
+                { label: 'Cash at the end', value: Number(data.closingCash), total: true },
+              ]}
+            />
+          </ChartCard>
           <ReportTable title="Cash at the start" rows={[
             ...(Number(data.broughtIn ?? 0) !== 0 ? [
               { key: 'before', label: `Cash and bank on ${fmtDate(ran.dateFrom)}`, amount: Number(data.openingCash) - Number(data.broughtIn) },

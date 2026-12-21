@@ -2,13 +2,13 @@
 //! (reference controllers of the same names).
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized, CurrentUser};
+use crate::extract::{perm, Authorized, Books, CurrentUser};
 use crate::state::AppState;
 use crate::validate::{self, ops};
 use app_core::time::today_local;
 use app_core::AppResult;
 use auth::User;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
 use operations::invoices::{self, Scope, View};
@@ -29,21 +29,17 @@ fn today() -> String {
 
 // ─── Customers (reading open to every signed-in user) ───────────────────────
 
-pub async fn customers_list(State(s): State<AppState>, _u: CurrentUser) -> AppResult<Json<Vec<Party>>> {
+pub async fn customers_list(Books(s): Books, _u: CurrentUser) -> AppResult<Json<Vec<Party>>> {
     Ok(Json(parties::find_all(&s.db, PartyKind::Customer).await?))
 }
 
-pub async fn customers_get(
-    State(s): State<AppState>,
-    _u: CurrentUser,
-    Path(id): Path<String>,
-) -> AppResult<Json<Party>> {
+pub async fn customers_get(Books(s): Books, _u: CurrentUser, Path(id): Path<String>) -> AppResult<Json<Party>> {
     let mut c = s.db.read().acquire().await?;
     Ok(Json(parties::find_one(&mut c, PartyKind::Customer, &id).await?))
 }
 
 pub async fn customers_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Customers>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Party>)> {
@@ -52,7 +48,7 @@ pub async fn customers_create(
 }
 
 pub async fn customers_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Customers>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -62,7 +58,7 @@ pub async fn customers_update(
 }
 
 pub async fn customers_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Customers>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -72,12 +68,12 @@ pub async fn customers_remove(
 
 // ─── Vendors (all routes need `vendors`) ────────────────────────────────────
 
-pub async fn vendors_list(State(s): State<AppState>, _a: Authorized<perm::Vendors>) -> AppResult<Json<Vec<Party>>> {
+pub async fn vendors_list(Books(s): Books, _a: Authorized<perm::Vendors>) -> AppResult<Json<Vec<Party>>> {
     Ok(Json(parties::find_all(&s.db, PartyKind::Vendor).await?))
 }
 
 pub async fn vendors_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Vendors>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Party>> {
@@ -86,7 +82,7 @@ pub async fn vendors_get(
 }
 
 pub async fn vendors_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Vendors>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Party>)> {
@@ -95,7 +91,7 @@ pub async fn vendors_create(
 }
 
 pub async fn vendors_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Vendors>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -105,7 +101,7 @@ pub async fn vendors_update(
 }
 
 pub async fn vendors_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Vendors>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -116,14 +112,14 @@ pub async fn vendors_remove(
 // ─── Banking ────────────────────────────────────────────────────────────────
 
 pub async fn banking_list(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
 ) -> AppResult<Json<Vec<banking::BankAccount>>> {
     Ok(Json(banking::find_all(&s.db).await?))
 }
 
 pub async fn banking_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     Path(id): Path<String>,
 ) -> AppResult<Json<banking::BankAccount>> {
@@ -132,7 +128,7 @@ pub async fn banking_get(
 }
 
 pub async fn banking_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<banking::BankAccount>)> {
@@ -141,7 +137,7 @@ pub async fn banking_create(
 }
 
 pub async fn banking_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -151,7 +147,7 @@ pub async fn banking_update(
 }
 
 pub async fn banking_deactivate(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -169,7 +165,7 @@ fn scope(user: &User) -> Scope {
 }
 
 pub async fn invoices_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -178,18 +174,14 @@ pub async fn invoices_create(
     Ok((StatusCode::CREATED, Json(inv.to_json(View::Created))))
 }
 
-pub async fn invoices_list(
-    State(s): State<AppState>,
-    a: Authorized<perm::Invoices>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn invoices_list(Books(s): Books, a: Authorized<perm::Invoices>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let q = ops::invoice_query(validate::query_map(p))?;
     let (rows, total) = invoices::find_all(&s.db, &q, &scope(a.user())).await?;
     Ok(paginated(rows.iter().map(|i| i.to_json(View::Read)).collect(), total, q.page, q.limit))
 }
 
 pub async fn invoices_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -198,7 +190,7 @@ pub async fn invoices_get(
 }
 
 pub async fn invoices_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -209,7 +201,7 @@ pub async fn invoices_update(
 }
 
 pub async fn invoices_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -218,7 +210,7 @@ pub async fn invoices_remove(
 }
 
 pub async fn invoices_duplicate(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -227,7 +219,7 @@ pub async fn invoices_duplicate(
 }
 
 pub async fn invoices_status(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -238,7 +230,7 @@ pub async fn invoices_status(
 }
 
 pub async fn invoices_post(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -247,7 +239,7 @@ pub async fn invoices_post(
 }
 
 pub async fn invoices_unpost(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -256,7 +248,7 @@ pub async fn invoices_unpost(
 }
 
 pub async fn invoices_void(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -266,18 +258,14 @@ pub async fn invoices_void(
 
 // ─── Estimates (D60; `invoices`, same visibility as invoices) ───────────────
 
-pub async fn estimates_list(
-    State(s): State<AppState>,
-    a: Authorized<perm::Invoices>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn estimates_list(Books(s): Books, a: Authorized<perm::Invoices>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let q = ops::estimate_query(validate::query_map(p))?;
     let (rows, total) = estimates::find_all(&s.db, &q, &scope(a.user())).await?;
     Ok(paginated(rows.iter().map(|e| e.to_json()).collect(), total, q.page, q.limit))
 }
 
 pub async fn estimates_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -286,7 +274,7 @@ pub async fn estimates_get(
 }
 
 pub async fn estimates_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -296,7 +284,7 @@ pub async fn estimates_create(
 }
 
 pub async fn estimates_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -306,7 +294,7 @@ pub async fn estimates_update(
 }
 
 pub async fn estimates_status(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -316,7 +304,7 @@ pub async fn estimates_status(
 }
 
 pub async fn estimates_convert(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -325,7 +313,7 @@ pub async fn estimates_convert(
 }
 
 pub async fn estimates_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -341,17 +329,17 @@ async fn run_recurring_now(s: &AppState) {
     crate::recurring_runner::run_and_record(&s.db).await;
 }
 
-pub async fn recurring_list(State(s): State<AppState>, a: Authorized<perm::Invoices>) -> AppResult<Json<Value>> {
+pub async fn recurring_list(Books(s): Books, a: Authorized<perm::Invoices>) -> AppResult<Json<Value>> {
     let rows = recurring::find_all(&s.db, &scope(a.user())).await?;
     Ok(Json(Value::Array(rows.iter().map(|r| r.to_json()).collect())))
 }
 
-pub async fn recurring_waiting(State(s): State<AppState>, a: Authorized<perm::Invoices>) -> AppResult<Json<Value>> {
+pub async fn recurring_waiting(Books(s): Books, a: Authorized<perm::Invoices>) -> AppResult<Json<Value>> {
     Ok(Json(json!({ "drafts": recurring::drafts_waiting(&s.db, &scope(a.user())).await? })))
 }
 
 pub async fn recurring_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -364,7 +352,7 @@ pub async fn recurring_create(
 }
 
 pub async fn recurring_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -378,7 +366,7 @@ pub async fn recurring_update(
 }
 
 pub async fn recurring_pause(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -387,7 +375,7 @@ pub async fn recurring_pause(
 }
 
 pub async fn recurring_resume(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -399,7 +387,7 @@ pub async fn recurring_resume(
 }
 
 pub async fn recurring_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -410,7 +398,7 @@ pub async fn recurring_remove(
 // ─── Bills ──────────────────────────────────────────────────────────────────
 
 pub async fn bills_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Bills>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -418,27 +406,19 @@ pub async fn bills_create(
     Ok((StatusCode::CREATED, Json(bills::create(&s.db, dto).await?.to_json(true))))
 }
 
-pub async fn bills_list(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Bills>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn bills_list(Books(s): Books, _a: Authorized<perm::Bills>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let (page, limit) = validate::pagination(&validate::query_map(p))?;
     let (rows, total) = bills::find_all(&s.db, page, limit).await?;
     Ok(paginated(rows.iter().map(|b| b.to_json(false)).collect(), total, page, limit))
 }
 
-pub async fn bills_get(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Bills>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn bills_get(Books(s): Books, _a: Authorized<perm::Bills>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     let mut c = s.db.read().acquire().await?;
     Ok(Json(bills::find_one(&mut c, &id).await?.to_json(false)))
 }
 
 pub async fn bills_post(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Bills>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -446,7 +426,7 @@ pub async fn bills_post(
 }
 
 pub async fn bills_void(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Bills>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -456,7 +436,7 @@ pub async fn bills_void(
 // ─── Expenses ───────────────────────────────────────────────────────────────
 
 pub async fn expenses_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Expenses>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -464,18 +444,14 @@ pub async fn expenses_create(
     Ok((StatusCode::CREATED, Json(expenses::create(&s.db, dto).await?.to_json(true))))
 }
 
-pub async fn expenses_list(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Expenses>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn expenses_list(Books(s): Books, _a: Authorized<perm::Expenses>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let (page, limit) = validate::pagination(&validate::query_map(p))?;
     let (rows, total) = expenses::find_all(&s.db, page, limit).await?;
     Ok(paginated(rows.iter().map(|e| e.to_json(false)).collect(), total, page, limit))
 }
 
 pub async fn expenses_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Expenses>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -484,7 +460,7 @@ pub async fn expenses_get(
 }
 
 pub async fn expenses_post(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Expenses>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -492,7 +468,7 @@ pub async fn expenses_post(
 }
 
 pub async fn expenses_void(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Expenses>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -502,7 +478,7 @@ pub async fn expenses_void(
 // ─── Payments ───────────────────────────────────────────────────────────────
 
 pub async fn payments_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payments>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -510,18 +486,14 @@ pub async fn payments_create(
     Ok((StatusCode::CREATED, Json(payments::create(&s.db, dto).await?.to_json(true))))
 }
 
-pub async fn payments_list(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payments>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn payments_list(Books(s): Books, _a: Authorized<perm::Payments>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let (page, limit) = validate::pagination(&validate::query_map(p))?;
     let (rows, total) = payments::find_all(&s.db, page, limit).await?;
     Ok(paginated(rows.iter().map(|x| x.to_json(false)).collect(), total, page, limit))
 }
 
 pub async fn payments_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payments>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -531,7 +503,7 @@ pub async fn payments_get(
 
 /// D18: reverses the payment's entry and makes the amount outstanding again.
 pub async fn payments_void(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payments>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -556,12 +528,12 @@ async fn notes_void(s: &AppState, kind: &str, user: &User, id: &str) -> AppResul
     Ok((StatusCode::CREATED, Json(note.to_json())))
 }
 
-pub async fn credit_notes_list(State(s): State<AppState>, a: Authorized<perm::Invoices>) -> AppResult<Json<Value>> {
+pub async fn credit_notes_list(Books(s): Books, a: Authorized<perm::Invoices>) -> AppResult<Json<Value>> {
     notes_list(&s, credit_notes::AR, a.user()).await
 }
 
 pub async fn credit_notes_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -569,19 +541,19 @@ pub async fn credit_notes_create(
 }
 
 pub async fn credit_notes_void(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
     notes_void(&s, credit_notes::AR, a.user(), &id).await
 }
 
-pub async fn debit_notes_list(State(s): State<AppState>, a: Authorized<perm::Bills>) -> AppResult<Json<Value>> {
+pub async fn debit_notes_list(Books(s): Books, a: Authorized<perm::Bills>) -> AppResult<Json<Value>> {
     notes_list(&s, credit_notes::AP, a.user()).await
 }
 
 pub async fn debit_notes_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Bills>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -589,7 +561,7 @@ pub async fn debit_notes_create(
 }
 
 pub async fn debit_notes_void(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Bills>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -598,7 +570,7 @@ pub async fn debit_notes_void(
 
 /// D23: a customer's statement — invoices, payments and credit notes with a running balance.
 pub async fn customer_statement(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Invoices>,
     Path(id): Path<String>,
     Query(p): Pairs,

@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import api from '../api/client';
 import PageHeader from '../components/PageHeader';
 import { useCommand } from '../lib/commands';
 import Table from '../components/Table';
+import ActionMenu from '../components/ActionMenu';
+import { useOpenBalances } from '../lib/openBalances';
+import { money } from '../lib/money';
 import { askConfirm } from '../lib/confirm';
 import { toast } from '../lib/toast';
 
@@ -10,6 +14,8 @@ interface Vendor { id: string; name: string; email: string; phone: string; addre
 
 export default function Vendors() {
   const [rows, setRows] = useState<Vendor[]>([]);
+  // What each one still owes / is owed (from the ageing report).
+  const balances = useOpenBalances('AP');
   const [showForm, setShowForm] = useState(false);
   // Ctrl+N / Esc and the toolbar, via the desktop shell.
   useCommand('new', () => setShowForm(true));
@@ -18,17 +24,20 @@ export default function Vendors() {
   // The vendor being edited (null = adding a new one).
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const load = () => api.get('/vendors').then((r) => setRows(r.data));
+  const [loaded, setLoaded] = useState(false);
+  const navigate = useNavigate();
+  const load = () => api.get('/vendors').then((r) => setRows(r.data)).finally(() => setLoaded(true));
   useEffect(() => { load(); }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (editingId) {
-      await api.patch(`/vendors/${editingId}`, form);
-      toast('Vendor saved');
+      const id = editingId;
+      await api.patch(`/vendors/${id}`, form);
+      toast(`${form.name} saved`, 'success', [{ label: 'Open', onClick: () => navigate(`/vendors/${id}`) }]);
     } else {
-      await api.post('/vendors', form);
-      toast('Vendor added');
+      const { data } = await api.post('/vendors', form);
+      toast(`${form.name} added`, 'success', data?.id ? [{ label: 'Open', onClick: () => navigate(`/vendors/${data.id}`) }] : undefined);
     }
     setShowForm(false);
     setEditingId(null);
@@ -78,16 +87,25 @@ export default function Vendors() {
         </div>
       )}
 
-      <Table data={rows} columns={[
-        { header: 'Name',    accessor: 'name' },
+      <Table data={rows} loading={!loaded}
+        empty={{ title: 'No vendors yet', text: 'Add the suppliers you buy from. Each one gets a page with what you owe them and their bills.', action: { label: '+ New Vendor', onClick: () => setShowForm(true) } }}
+        columns={[
+        { header: 'Name',    accessor: (r) => <Link to={`/vendors/${r.id}`} className="font-medium text-[#1b1b1b] hover:text-orange-700 hover:underline">{r.name}</Link> },
         { header: 'Email',   accessor: (r) => r.email   || '—' },
         { header: 'Phone',   accessor: (r) => r.phone   || '—' },
         { header: 'Address', accessor: (r) => r.address || '—' },
+        ...(balances ? [
+          { header: 'Open balance', accessor: (r: Vendor) => { const b = balances.get(r.name); return b && b.open !== 0 ? money(b.open) : '—'; } },
+          { header: 'Overdue', className: 'text-right tabular-nums', accessor: (r: Vendor) => {
+            const b = balances.get(r.name);
+            return b && b.overdue > 0 ? <span className="text-red-600 font-medium">{money(b.overdue)}</span> : '—';
+          } },
+        ] : []),
         { header: '', accessor: (r) => (
-          <span className="space-x-3">
-          <button onClick={() => { setForm({ name: r.name ?? '', email: r.email ?? '', phone: r.phone ?? '', address: r.address ?? '' }); setEditingId(r.id); setShowForm(true); window.scrollTo(0, 0); }} className="btn-link text-xs">Edit</button>
-          <button onClick={() => remove(r)} className="btn-link text-xs" style={{ color: '#dc2626' }}>Delete</button>
-          </span>
+          <ActionMenu items={[
+            { label: 'Edit', onSelect: () => { setForm({ name: r.name ?? '', email: r.email ?? '', phone: r.phone ?? '', address: r.address ?? '' }); setEditingId(r.id); setShowForm(true); window.scrollTo(0, 0); } },
+            { label: 'Delete', onSelect: () => remove(r), danger: true },
+          ]} />
         )},
       ]} />
     </div>

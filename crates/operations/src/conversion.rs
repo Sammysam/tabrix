@@ -20,7 +20,7 @@ use crate::imports::{parse_amount, parse_date, DateOrder};
 use crate::invoices::{self, CreateInvoice, LineInput, Scope};
 use crate::parties::{self, PartyFields, PartyKind};
 use app_core::ids::new_id;
-use app_core::money::Money;
+use app_core::money::{Money, Rounding};
 use app_core::time::now_iso;
 use app_core::{AppError, AppResult};
 use database::{Db, Tx};
@@ -228,8 +228,8 @@ async fn party_names(tx: &mut Tx, kind: PartyKind) -> AppResult<HashMap<String, 
     Ok(rows.iter().map(|r| (norm(&r.get::<String, _>("name")), r.get::<String, _>("id"))).collect())
 }
 
-fn amount_of(text: &str) -> Result<Money, String> {
-    Ok(parse_amount(text)?.unwrap_or(Money::ZERO))
+fn amount_of(text: &str, rounding: Rounding) -> Result<Money, String> {
+    Ok(parse_amount(text, rounding)?.unwrap_or(Money::ZERO))
 }
 
 pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) -> AppResult<Outcome> {
@@ -243,6 +243,7 @@ pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) 
     if cutover > app_core::time::today_local().to_string() {
         return Err(AppError::bad_request("The cut-over date can't be in the future"));
     }
+    let rounding = crate::fx::rounding(&mut *db.read().acquire().await?).await?;
     let rows = req.accounts.len()
         + req.customers.len()
         + req.vendors.len()
@@ -403,7 +404,7 @@ pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) 
     let mut by_account: Vec<(String, Money)> = Vec::new(); // account → debit − credit
     for (i, b) in req.balances.iter().enumerate() {
         let n = i + 1;
-        let (dr, cr) = match (amount_of(&b.debit), amount_of(&b.credit)) {
+        let (dr, cr) = match (amount_of(&b.debit, rounding), amount_of(&b.credit, rounding)) {
             (Err(e), _) | (_, Err(e)) => {
                 issues.push("balances", n, &b.account, e);
                 continue;
@@ -503,7 +504,7 @@ pub async fn run(db: &Db, req: Request, created_by: Option<&str>, commit: bool) 
                     }
                 },
             };
-            let amount = match amount_of(&d.amount) {
+            let amount = match amount_of(&d.amount, rounding) {
                 Err(e) => {
                     issues.push(section, n, label, e);
                     continue;

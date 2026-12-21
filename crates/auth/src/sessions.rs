@@ -2,8 +2,12 @@
 //! "valid from" time: tokens issued (`iat`) before it are refused. Set when the password or 2FA
 //! is reset and when the user is switched off, so a stolen or left-open session ends with it.
 
+//!
+//! Multiple companies: the cut-off belongs to the person, so it is kept in the directory (and
+//! copied to each company's books); [`still_valid`] reads the directory.
+
+use crate::directory::Directory;
 use app_core::AppResult;
-use database::Db;
 use sqlx::SqliteConnection;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,10 +29,10 @@ pub async fn end_all_in(conn: &mut SqliteConnection, user_id: &str) -> AppResult
 }
 
 /// Whether a token issued at `iat` (Unix seconds) for the user is still accepted.
-pub async fn still_valid(db: &Db, user_id: &str, iat: u64) -> AppResult<bool> {
+pub async fn still_valid(dir: &Directory, user_id: &str, iat: u64) -> AppResult<bool> {
     let from: Option<i64> = sqlx::query_scalar(r#"SELECT "validFrom" FROM "session_cutoffs" WHERE "userId" = ?1"#)
         .bind(user_id)
-        .fetch_optional(db.read())
+        .fetch_optional(dir.read())
         .await?;
     Ok(from.is_none_or(|from| i64::try_from(iat).unwrap_or(i64::MAX) >= from))
 }
@@ -41,15 +45,16 @@ mod tests {
     #[tokio::test]
     async fn tokens_issued_before_the_cutoff_are_refused() -> AppResult<()> {
         let dir = tempfile::tempdir().map_err(AppError::internal)?;
-        let db = Db::open(&dir.path().join("t.db")).await?;
-        let user = crate::users::create_first_admin(&db, "owner", None, "old-password").await?.expect("test value");
+        let (people, db) = crate::directory::tests::open(dir.path()).await?;
+        let user =
+            crate::users::create_first_admin(&people, &db, "owner", None, "old-password").await?.expect("test value");
         let now = u64::try_from(now_secs()).expect("test value");
-        assert!(still_valid(&db, &user.id, now - 3600).await?, "no cutoff yet");
-        let mut tx = db.begin().await?;
-        end_all_in(&mut tx, &user.id).await?;
-        tx.commit().await?;
-        assert!(!still_valid(&db, &user.id, now - 3600).await?, "an hour-old sign-in has ended");
-        assert!(still_valid(&db, &user.id, now + 1).await?, "a new sign-in works");
+        assert!(still_valid(&people, &user.id, now - 3600).await?, "no cutoff yet");
+        crate::users::reset_password(&people, &db, &user.id, "new-password").await?;
+        assert!(!still_valid(&people, &user.id, now - 3600).await?, "an hour-old sign-in has ended");
+        // Hashing the new password can take a while on a busy PC: "new" is after the reset.
+        let after = u64::try_from(now_secs()).expect("test value");
+        assert!(still_valid(&people, &user.id, after).await?, "a new sign-in works");
         Ok(())
     }
 }

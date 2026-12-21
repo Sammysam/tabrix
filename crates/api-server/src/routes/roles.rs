@@ -2,13 +2,13 @@
 
 use super::users::{within_rights, BEYOND_OWN_RIGHTS};
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized};
+use crate::extract::{perm, Authorized, Books};
 use crate::state::AppState;
 use crate::validate;
 use app_core::permissions::PERMISSIONS;
 use app_core::{AppError, AppResult};
 use auth::roles::{self, Role};
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
@@ -17,7 +17,7 @@ pub async fn permission_catalog(_auth: Authorized<perm::Users>) -> Json<Value> {
     Json(Value::Array(PERMISSIONS.iter().map(|p| json!({ "key": p.key, "label": p.label })).collect()))
 }
 
-pub async fn list(State(state): State<AppState>, _auth: Authorized<perm::Users>) -> AppResult<Json<Vec<Role>>> {
+pub async fn list(Books(state): Books, _auth: Authorized<perm::Users>) -> AppResult<Json<Vec<Role>>> {
     Ok(Json(roles::find_all(&state.db).await?))
 }
 
@@ -36,7 +36,7 @@ async fn may_manage_role(state: &AppState, caller: &auth::User, id: &str) -> App
 }
 
 pub async fn create(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Users>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Role>)> {
@@ -48,7 +48,7 @@ pub async fn create(
 }
 
 pub async fn update(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Users>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -62,7 +62,7 @@ pub async fn update(
 }
 
 pub async fn remove(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Users>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {

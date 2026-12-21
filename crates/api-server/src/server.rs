@@ -58,6 +58,8 @@ pub fn build_router(state: AppState, frontend_dir: Option<&Path>) -> Router {
     };
     let mut router = router
         .layer(from_fn_with_state(state.clone(), audit_log))
+        // Outside the audit layer, so the entry goes to the request's company.
+        .layer(from_fn_with_state(state.clone(), crate::middleware::company_scope))
         .layer(from_fn(nest_errors))
         // Method, URL, status and latency only: headers (Authorization) and bodies are never logged.
         .layer(
@@ -145,20 +147,18 @@ pub async fn start_with_shell(
     let secret = app_core::secrets::load_or_create(&config.secrets_dir().join(JWT_SECRET_FILE), JWT_SECRET_LEN)
         .context("loading the JWT signing key")?;
     let files = open_file_store(config)?;
-    // D29: the company's currency decides whether amounts are kept in whole units.
-    if let Some(code) = database::settings::find_all(&db).await?.get("region.currency") {
-        app_core::money::set_currency(code);
-    }
+    let (directory, companies) = open_companies(config, &db, &files).await?;
     let added = seed_fresh_install(&db).await.context("creating the chart of accounts")?;
     if added > 0 {
         tracing::info!(added, "fresh install: default chart of accounts created");
     }
-    bootstrap_admin_from_env(&db).await?;
+    bootstrap_admin_from_env(&directory, &db).await?;
     payroll::us_setup::tidy_accounts_on_start(&db).await.context("tidying the chart of accounts")?;
 
     let listener = TcpListener::bind(config.bind).await.with_context(|| format!("binding {}", config.bind))?;
     let addr = listener.local_addr()?;
-    let state = AppState::new(db.clone(), JwtKeys::new(&secret), files, config.lan_enabled, addr.port())
+    let state = AppState::new(directory, db.clone(), JwtKeys::new(&secret), files, config.lan_enabled, addr.port())
+        .with_companies(companies)
         .with_data_dir(config.data_dir.clone())
         .with_lan_policy(config.lan_allowed.clone(), config.lan_host_names.clone())
         .with_updater(updater, channel)
@@ -169,6 +169,7 @@ pub async fn start_with_shell(
         Some(d) => tracing::info!("serving frontend from {}", d.display()),
         None => tracing::warn!("no frontend build found; only /api is served"),
     }
+    let jobs_state = state.clone();
     let app = build_router(state, frontend.as_deref());
 
     let (tx, rx) = oneshot::channel::<()>();
@@ -182,11 +183,9 @@ pub async fn start_with_shell(
             tracing::error!("server error: {e}");
         }
     });
-    let scheduler = backup::schedule::spawn(db.clone(), config.data_dir.clone());
-    // D39: automatic Shopify sync, when it is switched on.
-    let shopify_sync = integrations::spawn(db.clone(), config.data_dir.clone());
-    // D61: recurring invoices, made at start-up and every hour while the app runs.
-    let recurring = crate::recurring_runner::spawn(db.clone());
+    // D61 / D62 / D39: recurring invoices, automatic backups and online-shop syncs, for every
+    // company (D95).
+    let crate::jobs::Jobs { recurring, scheduler, shopify_sync } = crate::jobs::spawn(jobs_state);
     tracing::info!(%addr, lan = config.lan_enabled, "accounting server listening");
     Ok(ServerHandle { addr, db, shutdown: Some(tx), join, scheduler, shopify_sync, recurring, _lock: lock })
 }
@@ -215,14 +214,68 @@ pub async fn seed_fresh_install(db: &Db) -> app_core::AppResult<usize> {
     ledger::accounts::seed(db).await
 }
 
-async fn bootstrap_admin_from_env(db: &Db) -> anyhow::Result<()> {
+/// Opens the directory (D95) and the books of every company on this PC: the books in the data
+/// folder (`db`, registered as the first company under its company name) and each company added
+/// since. Then brings the directory in step with all of them.
+pub async fn open_companies(
+    config: &AppConfig,
+    db: &Db,
+    files: &FileStore,
+) -> anyhow::Result<(auth::Directory, Vec<crate::state::OpenCompany>)> {
+    let directory = auth::Directory::open(&config.directory_path()).await.context("opening the directory")?;
+    let settings = database::settings::find_all(db).await?;
+    let name = settings.get("company.name").map(|n| n.trim()).filter(|n| !n.is_empty()).unwrap_or("My company");
+    let first = auth::directory::register_company(&directory, "", name).await.context("registering the company")?;
+    let mut open = vec![crate::state::OpenCompany {
+        id: first,
+        db: db.clone(),
+        files: files.clone(),
+        home: Some(config.data_dir.clone()),
+    }];
+    let mut complete = true;
+    for company in auth::directory::companies(&directory).await? {
+        if company.folder.is_empty() {
+            continue;
+        }
+        match crate::companies::open_books(&config.data_dir, &company, files).await {
+            Ok(Some(c)) => {
+                payroll::us_setup::tidy_accounts_on_start(&c.db)
+                    .await
+                    .context("tidying a company's chart of accounts")?;
+                // The name follows the books (a restore may have brought another one).
+                let settings = database::settings::find_all(&c.db).await?;
+                if let Some(name) = settings.get("company.name").map(|n| n.trim()).filter(|n| !n.is_empty()) {
+                    if name != company.name {
+                        auth::directory::rename_company(&directory, &company.id, name).await?;
+                    }
+                }
+                open.push(c);
+            }
+            Ok(None) => complete = false,
+            Err(e) => {
+                tracing::error!(company = %company.id, "could not open a company's books: {e}");
+                complete = false;
+            }
+        }
+    }
+    let books: Vec<&Db> = open.iter().map(|c| &c.db).collect();
+    let report =
+        auth::directory::sync(&directory, &books, complete).await.context("bringing the directory up to date")?;
+    if report.added > 0 || report.removed > 0 {
+        tracing::info!(added = report.added, removed = report.removed, "directory brought up to date with the books");
+    }
+    directory.set_books(open.iter().map(|c| (c.id.clone(), c.db.clone())).collect());
+    Ok((directory, open))
+}
+
+async fn bootstrap_admin_from_env(directory: &auth::Directory, db: &Db) -> anyhow::Result<()> {
     let (Ok(username), Ok(password)) = (std::env::var("ADMIN_USERNAME"), std::env::var("ADMIN_PASSWORD")) else {
         return Ok(());
     };
     if username.is_empty() || password.is_empty() {
         return Ok(());
     }
-    if auth::users::bootstrap_admin(db, &username, &password).await? {
+    if auth::users::bootstrap_admin(directory, db, &username, &password).await? {
         tracing::info!(username, "admin user created");
     }
     Ok(())

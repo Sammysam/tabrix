@@ -21,7 +21,17 @@ export default function ToastHost() {
           <div key={t.id} className="flex items-start gap-2 bg-white rounded-md shadow-lg px-3 py-2.5 text-sm max-w-sm"
             style={{ border: `1px solid ${s.border}`, borderLeft: `4px solid ${s.color}` }} data-testid="toast">
             <Icon size={16} style={{ color: s.color, marginTop: 2, flexShrink: 0 }} />
-            <span className="flex-1 text-gray-800 whitespace-pre-line">{t.text}</span>
+            <span className="flex-1 text-gray-800 whitespace-pre-line">
+              {t.text}
+              {t.actions && (
+                <span className="flex gap-3 mt-1">
+                  {t.actions.map((a) => (
+                    <button key={a.label} type="button" className="text-xs font-semibold text-orange-700 hover:underline"
+                      onClick={() => { dismiss(t.id); a.onClick(); }}>{a.label}</button>
+                  ))}
+                </span>
+              )}
+            </span>
             <button className="text-gray-400 hover:text-gray-700" onClick={() => dismiss(t.id)} aria-label="Dismiss"><X size={14} /></button>
           </div>
         );

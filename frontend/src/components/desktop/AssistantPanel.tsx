@@ -21,7 +21,7 @@ const SUGGESTIONS = [
   'Who owes us money?',
   'What was our profit last month?',
   'How much is in the bank?',
-  'How do I import a bank statement PDF?',
+  'How do I import a bank statement?',
 ];
 
 /** The chat kept for this window, only if it belongs to the person signed in now. */
@@ -186,7 +186,11 @@ function DataCard({ card }: { card: ChatCard }) {
   );
 }
 
-export default function AssistantPanel({ onClose }: { onClose: () => void }) {
+export default function AssistantPanel({ onClose, pending }: {
+  onClose: () => void;
+  /** A question asked from another screen (askTabby); `n` changes with each new one. */
+  pending?: { text: string; n: number } | null;
+}) {
   const owner = useAuth().user?.id ?? '';
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [statusError, setStatusError] = useState('');
@@ -322,6 +326,16 @@ export default function AssistantPanel({ onClose }: { onClose: () => void }) {
   };
 
   const ready = status?.installed && !status.download;
+
+  // A question asked from another screen: sent once the model is ready and nothing is running.
+  const askedN = useRef(0);
+  const askLatest = useRef(ask);
+  askLatest.current = ask;
+  useEffect(() => {
+    if (!pending || pending.n === askedN.current || !ready || busy) return;
+    askedN.current = pending.n;
+    askLatest.current(pending.text);
+  }, [pending, ready, busy]);
 
   return (
     <aside className="desk-assistant" aria-label="Ask Tabby" data-testid="assistant-panel">

@@ -157,8 +157,16 @@ export default function BankTransactions() {
 
       {!accountId && (
         <div className="card text-center py-10 text-sm text-gray-600">
-          <Landmark size={28} className="mx-auto mb-2 text-gray-400" />
-          Choose an account, or <Link to="/import" className="btn-link">import a bank statement</Link> first.
+          <Landmark size={32} className="mx-auto mb-2 text-gray-400" />
+          {Object.keys(withLines).length === 0 ? (
+            <>
+              <p className="text-base font-semibold text-gray-800">No bank statements yet</p>
+              <p className="mt-1 mb-4 max-w-md mx-auto">Import a statement from your bank (CSV or Excel). Tabrix suggests what each line was for, and you match it with one click.</p>
+              <Link to="/import" className="btn btn-primary">Import a bank statement</Link>
+            </>
+          ) : (
+            <>Choose an account, or <Link to="/import" className="btn-link">import a bank statement</Link>.</>
+          )}
         </div>
       )}
 

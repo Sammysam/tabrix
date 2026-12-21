@@ -7,6 +7,74 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+### Added
+- Charts (the app's own, no chart library): the dashboard shows where the money goes (costs by
+  account, a ring), who owes you by age (bars, green to red) and the top 5 customers this year;
+  hovering the revenue and expenses chart shows each month's figures and profit. Profit & Loss
+  shows income and costs as bars (with the comparison period) and costs as a ring above the
+  tables; AR and AP Aging show the amounts by age. Clicking a slice, bar or customer opens what is
+  behind it. Exports still write the tables only. New report `GET /api/reports/sales-by-customer`.
+  Customer and vendor pages show the last 12 months invoiced (or billed) against paid; Cash Flow
+  shows how cash moved from the start to the end of the period; Balance Sheet what the company
+  owns and owes; Tax Return tax charged against tax paid; pay runs where the payroll cost goes.
+- Totals above Estimates (open, accepted not yet invoiced, expired) and Payments (received and paid
+  out this month, net for the financial year to date).
+- Messages after saving carry buttons: View / Post now for invoices, Post now for bills and
+  expenses, View for estimates and payments, Open for customers and vendors.
+- Empty lists (invoices, bills, expenses, estimates, payments, credit / debit notes, customers,
+  vendors, products) explain what goes there and offer a button to add the first one; lists, the
+  money strips and the dashboard show grey placeholders while they load.
+- Ask Tabby in two sizes (D94): **Standard** (2.5 GB, faster, suits most PCs) and **Precise**
+  (4.1 GB, closer to the trained model, about twice as slow, for strong PCs). Settings → AI and the
+  first Ask Tabby window show both with their specs, how this PC suits each one, and which one is
+  recommended for this PC.
+- A page for each customer and vendor (click the name): contact card, what they owe or you owe,
+  what is overdue, open invoices or bills with Receive payment / Pay bill, and the history.
+- Money totals above Invoices and Bills: unpaid, overdue (in red) and drafts to post.
+- Search box in the toolbar (Ctrl+Shift+F) that finds customers, vendors, invoices and products.
+- Quick periods (this month, last quarter, financial year to date, …) on Invoices, Profit & Loss
+  and Cash Flow.
+- Dashboard: cash and bank today, amounts on the chart's axis, and an Ask Tabby box with example
+  questions.
+- Open balance and Overdue columns on Customers and Vendors; Account and Paid from columns on
+  Expenses.
+
+### Fixed
+- Excel and PDF exports of reports print whole amounts as amounts ("9,106.00", "(51.00)"); they
+  came out as plain text ("9106", "-51") without the number format.
+- Charts: a vendor's page shows payments made against their bills; bars below zero (a loss, a
+  negative balance) are drawn below the zero line; the Balance Sheet ring lists negative balances
+  such as accumulated depreciation as "Less" with the net total, and its Equity bar includes the
+  profit to date; the dashboard's monthly chart runs to today like its cards.
+
+### Changed
+- Several companies on one PC (D95), with one sign-in. An administrator adds a company from the
+  status bar or File → Add a company; it gets its own books, currency, backups (own password and
+  settings), online-shop connections and users, and opens in the setup wizard. The company name in
+  the status bar (and the window title) shows which company is open; clicking it switches company.
+  Someone in several companies chooses one after signing in (the one opened last is marked).
+  Users → Add from another company gives someone who already signs in here a role in this
+  company too. The people who sign in are kept in a shared list next to the books
+  (`directory.db`); existing users are brought over at the first start and sign in as before.
+  Restoring a backup works in every company and replaces only that company's books (it warns
+  first when people of the backup clash with people of another company); a backup from another
+  PC keeps this PC's file-encryption key (its files are re-encrypted). Ask Tabby's model and
+  on / off are the PC's; a Claude key opens the company it was made in; office PCs (LAN) choose
+  and open companies the same way.
+- Bills, Payments and Credit / Debit Notes keep their row actions in the ⋮ menu like the other
+  lists; voiding a bill or an expense asks first.
+- Invoices and bills say Unpaid, Part paid, Overdue (red) or Paid instead of POSTED / PAID.
+- Delete, Void and Statement moved into each row's ⋮ menu on Customers, Vendors and Expenses.
+- Reports show account names in plain text (orange on hover) and negative amounts in brackets,
+  as the Excel and PDF exports do.
+- Every item in the navigation pane has an icon; Turn on 2FA in the status bar is grey.
+- The activity log names Ask Tabby actions ("Chose the Ask Tabby model", …) instead of
+  "Updated an assistant".
+- Bank Transactions explains what to do when no statement has been imported yet.
+
+### Fixed
+- Ask Tabby suggested a question about importing a bank statement PDF, which Tabrix cannot do.
+
 ## [1.1.5] - 2026-12-10
 
 ### Changed

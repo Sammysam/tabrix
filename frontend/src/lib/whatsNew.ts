@@ -3,6 +3,17 @@
 // points at the top with every release (the same points as the release notes).
 
 export const WHATS_NEW: Record<string, string[]> = {
+  '1.1.6': [
+    'Charts on the dashboard, reports, customer and vendor pages and pay runs: where the money goes, who owes you by age, top customers, how cash moved and more. Hover for the figures, click to open what is behind them.',
+    'Several companies on one PC, with one sign-in: an administrator adds a company (status bar or File → Add a company), each with its own books, backups (and restore) and users; the company name in the status bar switches between them.',
+    'Ask Tabby comes in two sizes, Standard and Precise; Settings → AI says which one suits this PC.',
+    'Click a customer or vendor to open their page: what they owe, what is overdue, open invoices or bills and the history.',
+    'Unpaid, overdue and draft totals above Invoices and Bills; overdue invoices and bills are marked in red.',
+    'Search customers, vendors, invoices and products from the toolbar (Ctrl+Shift+F).',
+    'Quick periods on reports and lists, a clearer dashboard chart, and an Ask Tabby box with example questions.',
+    'Estimates and Payments show their totals at the top: open and accepted quotes, money in and out this month.',
+    'After saving, the message has buttons to view the record or post it at once; empty lists say what to do first.',
+  ],
   '1.1.5': [
     'TallyCheck is now Tabrix: a new name and logo. Your books, users and settings stay exactly where they were.',
     'The AI assistant is now Ask Tabby, with a newly trained model that answers more questions correctly (US sales tax, claiming back VAT, bank reconciliation). If you already use it, an administrator downloads the new model once under Settings → AI.',

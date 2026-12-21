@@ -230,7 +230,7 @@ export default function BackupPanel() {
         <Note id="dl-msg" msg={dlMsg} />
       </Card>
 
-      <Card id="restore-card" title="Restore" help="The backup is checked completely first. The current data is replaced when the app next starts, and kept in a “pre-restore” folder inside the data folder.">
+      <Card id="restore-card" title="Restore" help="The backup is checked completely first. This company’s books are replaced when the app next starts, and kept in a “pre-restore” folder inside its folder. Other companies on this PC are not touched.">
         <div className="grid gap-3" style={{ gridTemplateColumns: '2fr 1fr' }}>
           <label className="text-xs font-medium text-gray-600">Backup file (full path to the .qbak file)
             <input id="rs-file" className="mt-1" value={rs.file} onChange={(e) => setRs({ ...rs, file: e.target.value })} />
@@ -251,9 +251,15 @@ export default function BackupPanel() {
           </label>
           <button id="rs-stage" className="btn btn-danger" disabled={busy === 'rs' || rs.confirm !== 'RESTORE' || !rs.file}
             onClick={() => act('rs', setRsMsg, 'Checking and unpacking the backup…', async () => {
-              await api.post('/system/restore/stage', { file: rs.file, password: rs.password || undefined, confirm: rs.confirm });
+              const r = (await api.post('/system/restore/stage', { file: rs.file, password: rs.password || undefined, confirm: rs.confirm })).data;
               setRs({ ...rs, confirm: '' });
-              return 'Ready. Close and reopen the app to finish the restore.';
+              load();
+              // D95: what the restored books mean for people of the other companies on this PC.
+              const warnings: string[] = r.warnings ?? [];
+              return 'Ready. Close and reopen the app to finish the restore.'
+                + (warnings.length
+                  ? `\n\nBefore you do:\n• ${warnings.join('\n• ')}\nIf that is not what you want, choose Cancel the restore above.`
+                  : '');
             })}>Restore at next start</button>
         </div>
         <Note id="rs-msg" msg={rsMsg} />

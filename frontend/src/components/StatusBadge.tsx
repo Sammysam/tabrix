@@ -4,6 +4,8 @@ const colors: Record<string, [string, string]> = {
   PAID:    ['bg-emerald-50 text-emerald-700 ring-emerald-200', 'bg-emerald-500'],
   COMPLETED:['bg-emerald-50 text-emerald-700 ring-emerald-200', 'bg-emerald-500'],
   VOID:    ['bg-red-50 text-red-600 ring-red-200',             'bg-red-500'],
+  // An unpaid invoice or bill past its due date (lib/docStatus).
+  OVERDUE: ['bg-red-50 text-red-700 ring-red-300',             'bg-red-600'],
   REVERSED:['bg-amber-50 text-amber-700 ring-amber-200',       'bg-amber-500'],
   ACTIVE:  ['bg-emerald-50 text-emerald-700 ring-emerald-200', 'bg-emerald-500'],
   ON_LEAVE:['bg-amber-50 text-amber-700 ring-amber-200',       'bg-amber-500'],

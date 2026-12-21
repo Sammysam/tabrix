@@ -1,12 +1,11 @@
 //! Reference `ledger.controller.ts` — every route needs the `ledger` permission.
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books};
 use crate::validate;
 use app_core::time::today_local;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
 use ledger::entries::{self, EntryFilter, JournalEntry, Totals, TrialBalanceRow};
@@ -14,7 +13,7 @@ use ledger::{NewEntry, NewLine};
 use serde_json::{json, Value};
 
 pub async fn post_entry(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::LedgerPost>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<JournalEntry>)> {
@@ -70,7 +69,7 @@ pub async fn post_entry(
 }
 
 pub async fn list_entries(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Ledger>,
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> AppResult<Json<Vec<JournalEntry>>> {
@@ -81,7 +80,7 @@ pub async fn list_entries(
 }
 
 pub async fn get_entry(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Ledger>,
     Path(id): Path<String>,
 ) -> AppResult<Json<JournalEntry>> {
@@ -117,7 +116,7 @@ fn document_name(source_type: &str) -> Option<&'static str> {
 
 /// Dated with the Sri Lanka business date (D5); the reference used the UTC date.
 pub async fn reverse(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::LedgerPost>,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<JournalEntry>)> {
@@ -139,7 +138,7 @@ pub async fn reverse(
 }
 
 pub async fn trial_balance(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Ledger>,
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> AppResult<Json<Vec<TrialBalanceRow>>> {
@@ -149,7 +148,7 @@ pub async fn trial_balance(
 }
 
 pub async fn account_balance(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Ledger>,
     Path(account_id): Path<String>,
     Query(pairs): Query<Vec<(String, String)>>,
@@ -169,7 +168,7 @@ pub async fn account_balance(
 
 /// D23: one account's lines with a running balance, for drilling into a report figure.
 pub async fn account_activity(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Ledger>,
     Path(account_id): Path<String>,
     Query(pairs): Query<Vec<(String, String)>>,

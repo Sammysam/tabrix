@@ -1,22 +1,18 @@
 //! Reference `audit.controller.ts` — `audit` permission.
 
-use crate::extract::{perm, Authorized};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books};
 use crate::validate;
 use app_core::AppResult;
-use axum::extract::{Query, State};
+use axum::extract::Query;
 use axum::Json;
 use serde_json::Value;
 
-pub async fn users(
-    State(state): State<AppState>,
-    _auth: Authorized<perm::Audit>,
-) -> AppResult<Json<Vec<audit::AuditUser>>> {
+pub async fn users(Books(state): Books, _auth: Authorized<perm::Audit>) -> AppResult<Json<Vec<audit::AuditUser>>> {
     Ok(Json(audit::users(&state.db).await?))
 }
 
 pub async fn list(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Audit>,
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> AppResult<Json<audit::Paginated<audit::AuditLog>>> {

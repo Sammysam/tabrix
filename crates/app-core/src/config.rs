@@ -121,6 +121,11 @@ impl AppConfig {
         self.data_dir.join("accounting.db")
     }
 
+    /// The people who sign in and the companies on this PC (multiple companies, stage 1).
+    pub fn directory_path(&self) -> PathBuf {
+        self.data_dir.join("directory.db")
+    }
+
     pub fn secrets_dir(&self) -> PathBuf {
         self.data_dir.join("secrets")
     }

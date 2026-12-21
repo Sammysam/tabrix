@@ -32,11 +32,11 @@ HELD_OUT = {c["q"].strip().lower().rstrip("?.!") for c in HELD}
 
 # The app's own fixed answers (crates/assistant/src/chat.rs): word for word, so the model learns them.
 CANNOT_CHANGE = ("I only read your books: I can't change, post, pay, void or delete anything, so nothing was changed. "
-                 "Please do it on its screen in TallyCheck (a posted invoice or bill is voided there, not deleted). The "
+                 "Please do it on its screen in Tabrix (a posted invoice or bill is voided there, not deleted). The "
                  "one thing I can prepare for you is a new customer or vendor card, which is saved only when you click Add.")
 CANNOT_FORECAST = ("I can't predict future figures: I only read what is already in your books. I can show this year so far, "
                    "last year, or compare them (try \"Compare this year with last year\" or \"Show profit by month\").")
-OFF_TOPIC = "I'm the assistant inside TallyCheck: I can help with your books and with using TallyCheck, but not with that."
+OFF_TOPIC = "I'm the assistant inside Tabrix: I can help with your books and with using Tabrix, but not with that."
 TODAY = date(2026, 11, 15)  # the date in the instructions printed by print_system_prompt
 
 CUSTOMERS = ["Lanka Traders", "Ceylon Tea House", "Galle Spice Co", "Kandy Bakers", "Blue Lagoon Resort",
@@ -104,9 +104,9 @@ GLOSSARY = {
     "a recurring invoice": "A recurring invoice is a schedule that makes a draft invoice every week, month, quarter or year, under Transactions > Recurring Invoices.",
     "gross profit": "Gross profit is income minus the cost of the goods sold, before other expenses.",
     "net profit": "Net profit is what is left after all costs and expenses are taken from income. If costs are higher, it is a net loss.",
-    "cost of goods sold": "Cost of goods sold (COGS) is what the stock you sold cost you; TallyCheck takes it out at average cost.",
+    "cost of goods sold": "Cost of goods sold (COGS) is what the stock you sold cost you; Tabrix takes it out at average cost.",
     "average cost": "Average cost values stock at the average price paid for it, so each sale takes out the current average cost.",
-    "withholding tax": "Withholding tax is tax a customer keeps back from a payment and pays to the tax office for you; TallyCheck records it on the payment.",
+    "withholding tax": "Withholding tax is tax a customer keeps back from a payment and pays to the tax office for you; Tabrix records it on the payment.",
     "VAT": "VAT (or GST) is tax added to sales and paid on purchases; you usually pay the tax office the difference. Set up tax codes under Administration > Taxes.",
     "sales tax": "Sales tax is tax added to what you sell. Set up the tax codes under Administration > Taxes; Reports > Tax Return adds them up.",
     "input tax and output tax": "Output tax is the tax you charge customers on sales; input tax is the tax you pay suppliers on purchases. You owe the tax office output minus any input tax you can claim back.",
@@ -119,7 +119,7 @@ GLOSSARY = {
     "equity": "Equity is the owners' share of the business: what is left when liabilities are taken from assets.",
     "a liability": "A liability is something the business owes, such as bills to pay, loans or taxes due.",
     "an asset": "An asset is something the business owns or is owed, such as cash, stock, equipment or money customers owe.",
-    "depreciation": "Depreciation spreads the cost of equipment over its useful life; in TallyCheck you record it as a manual journal entry.",
+    "depreciation": "Depreciation spreads the cost of equipment over its useful life; in Tabrix you record it as a manual journal entry.",
     "the difference between cash and profit": "Profit counts income and costs when they are earned or owed; cash only moves when money is paid. That is why profit and the bank balance differ.",
     "a backup": "A backup is one encrypted file with your whole books. Make one under Settings > Backup & restore and keep the password safe.",
     "a recovery key": "A recovery key lets you set a new password if you forget it; find yours under File > Password recovery key.",
@@ -127,14 +127,14 @@ GLOSSARY = {
 TAX_QA = [
     (["In the US, can I claim back sales tax I paid on purchases?", "can i get back the sales tax i paid on purchases",
       "is US sales tax on purchases refundable", "do I claim back sales tax on bills in the US"],
-     "No. In the US, sales tax you pay on purchases is usually not claimed back: TallyCheck adds it to the cost of what you bought, and only the sales tax you collect is owed. Check with your accountant for exceptions."),
+     "No. In the US, sales tax you pay on purchases is usually not claimed back: Tabrix adds it to the cost of what you bought, and only the sales tax you collect is owed. Check with your accountant for exceptions."),
     (["Can I claim back VAT on purchases?", "is vat on bills recoverable", "can i reclaim gst i paid",
       "do I get VAT back on what I buy"],
      "Usually yes, if you are registered: VAT or GST you pay on business purchases is subtracted from the VAT you charge. Each tax code in Administration > Taxes says whether purchase tax can be claimed back."),
-    (["Do I have to file my tax return in TallyCheck?", "does tallycheck file my vat return", "can tallycheck pay my taxes"],
-     "No. TallyCheck works out the figures under Reports > Tax Return; you file the return and pay the tax yourself or through your accountant."),
+    (["Do I have to file my tax return in Tabrix?", "does tabrix file my vat return", "can tabrix pay my taxes"],
+     "No. Tabrix works out the figures under Reports > Tax Return; you file the return and pay the tax yourself or through your accountant."),
     (["When is my VAT due?", "what is the deadline for sales tax", "when do i have to pay payroll tax"],
-     "That depends on your tax office and how often you file. Check with the tax office or your accountant; TallyCheck shows the figures under Reports > Tax Return."),
+     "That depends on your tax office and how often you file. Check with the tax office or your accountant; Tabrix shows the figures under Reports > Tax Return."),
 ]
 CANT_LOOKUP = [
     (["How much tax do I owe this quarter?", "how much vat do we owe", "what is my sales tax payable", "tax owed last month",
@@ -241,7 +241,7 @@ PREFIXES = ["", "", "", "", "can you tell me ", "pls ", "please ", "quick questi
 SUFFIXES = ["", "", "", "", "?", " please", " pls", " thanks", " now"]
 HOW_TO_FORMS = {
     "import_bank_statement": ["how can I upload my bank statement", "steps to import a bank statement csv",
-                              "how to load bank transactions from a file", "how do I get my bank file into TallyCheck"],
+                              "how to load bank transactions from a file", "how do I get my bank file into Tabrix"],
     "match_bank_lines": ["how to match imported bank lines", "how do I match bank transactions", "what do I do with imported bank lines"],
     "reconcile_bank": ["how to do bank reconciliation", "steps to reconcile the bank account", "how do I reconcile with the bank statement"],
     "create_invoice": ["how do I make an invoice", "steps to create a new invoice", "how to bill a customer", "how can I invoice a client"],
@@ -271,10 +271,10 @@ ADD_FORMS = [("Add a customer {c}, phone 07{ph}", "prepare_new_customer", lambda
              ("Create a new supplier {v}", "prepare_new_vendor", lambda v, ph, e: {"name": v}),
              ("new vendor called {v}", "prepare_new_vendor", lambda v, ph, e: {"name": v}),
              ("add vendor {v}, phone 011{ph}", "prepare_new_vendor", lambda v, ph, e: {"name": v, "phone": "011" + ph})]
-SMALL_TALK = [("hi", "Hello! Ask me about your books, for example who owes you money, or how to do something in TallyCheck."),
-              ("thanks", "You're welcome! Ask me anything else about your books or TallyCheck."),
+SMALL_TALK = [("hi", "Hello! Ask me about your books, for example who owes you money, or how to do something in Tabrix."),
+              ("thanks", "You're welcome! Ask me anything else about your books or Tabrix."),
               ("good morning", "Good morning! How can I help with your books today?"),
-              ("who are you", "I'm the assistant inside TallyCheck. I answer questions about your books and how to use the app; I never change anything myself."),
+              ("who are you", "I'm the assistant inside Tabrix. I answer questions about your books and how to use the app; I never change anything myself."),
               ("What is the weather today?", OFF_TOPIC), ("tell me a joke", OFF_TOPIC), ("who won the cricket", OFF_TOPIC)]
 
 KEYBOARD = {"a": "sq", "s": "ad", "e": "wr", "r": "et", "o": "ip", "i": "uo", "n": "bm", "t": "ry", "u": "yi", "l": "k"}
@@ -326,6 +326,14 @@ def phi(system, turns, reply):
     for role, content in turns:
         p += f"<|{role}|>{content.strip()}<|end|>"
     return p + "<|assistant|>" + reply + "<|end|>"
+
+
+def qwen(system, turns, reply):
+    """The same prompt in Qwen's ChatML format (Qwen3-4B-Instruct-2507, no thinking), then the reply."""
+    p = f"<|im_start|>system\n{system.strip()}<|im_end|>\n"
+    for role, content in turns:
+        p += f"<|im_start|>{role}\n{content.strip()}<|im_end|>\n"
+    return p + "<|im_start|>assistant\n" + reply + "<|im_end|>"
 
 
 def guide_titles():
@@ -455,6 +463,8 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "target" / "ai-training"))
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--system-file", help="the instructions, if cargo is not available")
+    ap.add_argument("--format", choices=["phi", "qwen"], default="phi",
+                    help="phi: Phi-4-mini's chat format (the app now); qwen: ChatML for a Qwen3 model")
     a = ap.parse_args()
     if a.system_file:
         system = Path(a.system_file).read_text(encoding="utf-8")
@@ -464,11 +474,13 @@ def main():
     rng = random.Random(a.seed)
     rows = examples(rng)
     rng.shuffle(rows)
-    texts = [{"text": phi(system, turns, reply)} for turns, reply in rows]
+    build = qwen if a.format == "qwen" else phi
+    texts = [{"text": build(system, turns, reply)} for turns, reply in rows]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     val = max(40, len(texts) // 10)
-    for name, part in [("tallycheck_train.jsonl", texts[val:]), ("tallycheck_val.jsonl", texts[:val])]:
+    prefix = "tabrix_qwen" if a.format == "qwen" else "tallycheck"
+    for name, part in [(f"{prefix}_train.jsonl", texts[val:]), (f"{prefix}_val.jsonl", texts[:val])]:
         with open(out / name, "w", encoding="utf-8") as f:
             for t in part:
                 f.write(json.dumps(t, ensure_ascii=False) + "\n")

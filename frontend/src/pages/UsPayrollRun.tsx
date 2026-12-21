@@ -9,6 +9,7 @@ import { fmtDate } from '../lib/region';
 import { isMoney } from '../lib/accountChoices';
 import { askConfirm } from '../lib/confirm';
 import { US_REMIT_LABEL, US_RUN_STATUS_HELP, usd, type UsLine, type UsRemitType, type UsRunDetail } from '../lib/usPayroll';
+import { ChartCard, DonutChart } from '../components/Charts';
 
 interface Account { id: string; code: string; name: string; type: string }
 interface Employee { id: string; employeeId: string; name: string }
@@ -193,6 +194,32 @@ export default function UsPayrollRun() {
         <Stat label="Employer taxes" value={usd(run.employerTaxesTotal)} />
         <Stat label="Total cost" value={usd(run.grossTotal + run.employerTaxesTotal)} />
       </div>
+
+      {run.lines.length > 0 && (() => {
+        const fica = run.socialSecurityEmployeeTotal + run.medicareEmployeeTotal + run.additionalMedicareTotal;
+        const stateLocal = run.stateIncomeTaxTotal + (run.localEmployeeTotal ?? 0) + (run.leaveEmployeeTotal ?? 0);
+        const pretax = run.pretax401kTotal + run.pretaxSection125Total;
+        const other = run.grossTotal - run.netPayTotal - run.federalIncomeTaxTotal - fica - stateLocal - pretax;
+        return (
+          <ChartCard title="Where the payroll cost goes" note={`Total cost: ${usd(run.grossTotal + run.employerTaxesTotal)}`} className="mb-5 max-w-3xl" testId="payroll-chart">
+            <DonutChart
+              label="Net pay, taxes withheld, deductions and employer taxes"
+              centre="Cost"
+              max={7}
+              format={usd}
+              slices={[
+                { label: 'Net pay', value: run.netPayTotal },
+                { label: 'Federal income tax', value: run.federalIncomeTaxTotal },
+                { label: 'Social security and Medicare', value: fica },
+                { label: 'State and local taxes', value: stateLocal },
+                { label: '401(k) and section 125', value: pretax },
+                { label: 'Other deductions', value: other > 0.005 ? other : 0 },
+                { label: 'Employer taxes', value: run.employerTaxesTotal },
+              ]}
+            />
+          </ChartCard>
+        );
+      })()}
 
       {live && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-5">

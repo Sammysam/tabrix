@@ -25,6 +25,9 @@ function plainAmount(text: string): string | null {
   const group = plainSpaces(parts.find((p) => p.type === 'group')?.value ?? ',');
   const decimal = parts.find((p) => p.type === 'decimal')?.value ?? '.';
   let t = plainSpaces(text).trim();
+  // A statement negative in brackets: (1,234.56) or ($1,234.56).
+  const bracketed = /^\((.*)\)$/.exec(t);
+  if (bracketed) t = `-${bracketed[1].trim()}`;
   let marked = false;
   for (const m of [r.currency, r.currencySymbol].filter(Boolean).sort((a, b) => b.length - a.length)) {
     if (t.includes(m)) {

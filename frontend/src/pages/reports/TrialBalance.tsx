@@ -49,7 +49,7 @@ export default function TrialBalance() {
         subtitle={`As of ${fmtDate(ranAsOf)} · net balance of each account · click an account to see its entries`}
         action={
           <div className="flex gap-2 items-center">
-            <label className="flex items-center gap-1.5 text-xs text-gray-600 mr-2">
+            <label className="flex items-center gap-1.5 text-xs text-gray-600 mr-2 whitespace-nowrap">
               <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
               Show accounts with no balance
             </label>

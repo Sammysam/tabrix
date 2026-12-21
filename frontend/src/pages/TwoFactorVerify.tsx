@@ -4,6 +4,7 @@ import AuthShell from '../components/AuthShell';
 import axios from 'axios';
 import { useAuth } from '../contexts/AuthContext';
 import { signInError } from '../lib/signInError';
+import { landingAfterSignIn } from '../lib/companies';
 
 export default function TwoFactorVerify() {
   const { tempToken, completeAuth } = useAuth();
@@ -30,7 +31,7 @@ export default function TwoFactorVerify() {
       );
       done.current = true;
       completeAuth(data.accessToken);
-      navigate('/');
+      navigate(await landingAfterSignIn());
     } catch (err) {
       setError(signInError(err, 'code'));
     } finally {

@@ -3,10 +3,10 @@
 //! write backups to arbitrary folders or stage a restore.
 
 use crate::body::JsonBody;
-use crate::extract::CurrentUser;
+use crate::extract::{Books, CurrentUser};
 use crate::state::AppState;
 use app_core::{AppError, AppResult};
-use axum::extract::{FromRequestParts, State};
+use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::Json;
@@ -31,10 +31,6 @@ impl FromRequestParts<AppState> for LocalAdmin {
         }
         Ok(LocalAdmin(current))
     }
-}
-
-fn data_dir(s: &AppState) -> AppResult<&Path> {
-    s.data_dir.as_deref().ok_or_else(|| AppError::internal("no data directory configured"))
 }
 
 fn backup_error(e: BackupError) -> AppError {
@@ -103,16 +99,20 @@ pub fn default_folder() -> Option<String> {
     Some(folder.to_string_lossy().to_string())
 }
 
-pub async fn status(State(s): State<AppState>, _a: LocalAdmin) -> AppResult<Json<Value>> {
-    let dir = data_dir(&s)?;
-    let password_set = keys::load(&dir.join("secrets")).map_err(|e| backup_error(e.into()))?.is_some();
+/// D95: each company has its own backup settings, status and password (in its own folder), and
+/// a restore replaces the books of the company it is made in.
+pub async fn status(Books(s): Books, _a: LocalAdmin) -> AppResult<Json<Value>> {
+    let company = s.backup_company()?;
+    let dir = company.home.as_path();
+    let password_set = keys::load(&company.secrets()).map_err(|e| backup_error(e.into()))?.is_some();
+    let staged = staged_manifest(dir);
     Ok(Json(json!({
         "passwordSet": password_set,
         "settings": schedule::load_settings(dir),
         "status": schedule::load_status(dir),
         "nextBackupDue": schedule::next_due(&schedule::load_settings(dir), &schedule::load_status(dir)),
         "canChooseFolder": s.folder_picker.is_some(),
-        "stagedRestore": staged_manifest(dir),
+        "stagedRestore": staged,
         "defaultFolder": default_folder(),
         "dataFolder": dir.to_string_lossy(),
     })))
@@ -120,10 +120,9 @@ pub async fn status(State(s): State<AppState>, _a: LocalAdmin) -> AppResult<Json
 
 /// Sets or changes the backup password. Changing it needs the current one; backups made
 /// earlier still open with the password they were made with.
-pub async fn set_password(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<StatusCode> {
-    let dir = data_dir(&s)?;
+pub async fn set_password(Books(s): Books, _a: LocalAdmin, body: JsonBody) -> AppResult<StatusCode> {
     let b = body.object();
-    let secrets = dir.join("secrets");
+    let secrets = s.backup_company()?.secrets();
     let existing = keys::load(&secrets).map_err(|e| backup_error(e.into()))?;
     if existing.is_some() {
         let current = text(&b, "currentPassword").unwrap_or_default();
@@ -138,8 +137,9 @@ pub async fn set_password(State(s): State<AppState>, _a: LocalAdmin, body: JsonB
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn update_settings(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
-    let dir = data_dir(&s)?;
+pub async fn update_settings(Books(s): Books, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
+    let company = s.backup_company()?;
+    let dir = company.home.as_path();
     let b = body.object();
     let mut settings = schedule::load_settings(dir);
     let was_enabled = settings.enabled;
@@ -179,7 +179,7 @@ pub async fn update_settings(State(s): State<AppState>, _a: LocalAdmin, body: Js
     // so "on" is never shown while no backup exists. A failure is reported, the settings stay saved.
     let mut answer = json!(settings);
     if settings.enabled && !was_enabled {
-        match schedule::run_if_due(&s.db, dir).await {
+        match schedule::run_if_due(&s.db, &company).await {
             Some(Ok(info)) => {
                 tracing::info!(file = %info.file, "first scheduled backup written and verified");
                 answer["firstBackup"] = json!(info);
@@ -193,7 +193,7 @@ pub async fn update_settings(State(s): State<AppState>, _a: LocalAdmin, body: Js
 
 /// D62: opens the system's folder window on the main PC (desktop app only) and answers the
 /// chosen folder, or `null` when the person closed it. A network folder is refused as when typed.
-pub async fn choose_folder(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
+pub async fn choose_folder(Books(s): Books, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
     let picker = s.folder_picker.clone().ok_or_else(|| {
         AppError::bad_request("Choosing a folder works in the Tabrix desktop app; type the folder instead")
     })?;
@@ -206,27 +206,27 @@ pub async fn choose_folder(State(s): State<AppState>, _a: LocalAdmin, body: Json
     Ok(Json(json!({ "folder": chosen })))
 }
 
-pub async fn run(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<(StatusCode, Json<Value>)> {
-    let dir = data_dir(&s)?.to_path_buf();
+pub async fn run(Books(s): Books, _a: LocalAdmin, body: JsonBody) -> AppResult<(StatusCode, Json<Value>)> {
+    let company = s.backup_company()?;
     let folder =
         text(&body.object(), "folder").ok_or_else(|| AppError::bad_request("Choose a folder for the backup"))?;
     local_only(&folder)?;
-    let kek = keys::load(&dir.join("secrets"))
+    let kek = keys::load(&company.secrets())
         .map_err(|e| backup_error(e.into()))?
         .ok_or_else(|| backup_error(KeyError::NotSet.into()))?;
-    let outcome = backup::create_backup(&s.db, &dir, Path::new(&folder), &kek).await;
-    schedule::record(&dir, &outcome.as_ref().map(Clone::clone).map_err(ToString::to_string));
+    let outcome = backup::create_backup(&s.db, &company, Path::new(&folder), &kek).await;
+    schedule::record(&company.home, &outcome.as_ref().map(Clone::clone).map_err(ToString::to_string));
     let info = outcome.map_err(backup_error)?;
     tracing::info!(file = %info.file, "backup written and verified");
     Ok((StatusCode::CREATED, Json(json!(info))))
 }
 
 fn restore_key(s: &AppState, body: &serde_json::Map<String, Value>) -> AppResult<(PathBuf, BackupKey)> {
-    let dir = data_dir(s)?;
+    let secrets = s.backup_company()?.secrets();
     let file = text(body, "file").ok_or_else(|| AppError::bad_request("Choose a backup file"))?;
     local_only(&file)?;
     let file = PathBuf::from(file);
-    let key = key_for(&file, &dir.join("secrets"), text(body, "password")).map_err(|e| match e {
+    let key = key_for(&file, &secrets, text(body, "password")).map_err(|e| match e {
         BackupError::Key(KeyError::WrongPassword) => {
             AppError::bad_request("This backup was made with a different backup password; enter that password")
         }
@@ -236,27 +236,96 @@ fn restore_key(s: &AppState, body: &serde_json::Map<String, Value>) -> AppResult
 }
 
 /// Checks a backup completely without changing anything.
-pub async fn verify(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
+pub async fn verify(Books(s): Books, _a: LocalAdmin, body: JsonBody) -> AppResult<Json<Value>> {
     let (file, key) = restore_key(&s, &body.object())?;
     let manifest = backup::verify_backup(&file, &key).await.map_err(backup_error)?;
     Ok(Json(json!(manifest)))
 }
 
-/// Verifies and unpacks a backup; it replaces the live data when the app next starts.
-pub async fn stage(State(s): State<AppState>, _a: LocalAdmin, body: JsonBody) -> AppResult<(StatusCode, Json<Value>)> {
+/// Verifies and unpacks a backup; it replaces this company's books when the app next starts
+/// (D95: the other companies are not touched). `warnings` says what it will mean for the people
+/// on this PC.
+pub async fn stage(Books(s): Books, a: LocalAdmin, body: JsonBody) -> AppResult<(StatusCode, Json<Value>)> {
     let b = body.object();
     if b.get("confirm").and_then(Value::as_str) != Some("RESTORE") {
         return Err(AppError::bad_request("Type RESTORE to confirm that the current data will be replaced"));
     }
     let (file, key) = restore_key(&s, &b)?;
-    let dir = data_dir(&s)?;
-    let manifest = backup::stage_restore(&file, &key, dir).await.map_err(backup_error)?;
+    let company = s.backup_company()?;
+    let manifest = backup::stage_restore(&file, &key, &company).await.map_err(backup_error)?;
+    let warnings = match restore_warnings(&s, &a.0.user.id).await {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = cancel_staged_restore(&company.home);
+            return Err(e);
+        }
+    };
     tracing::warn!(file = %file.display(), "restore staged; it is applied when the app restarts");
-    Ok((StatusCode::CREATED, Json(json!({ "manifest": manifest, "restartRequired": true }))))
+    Ok((StatusCode::CREATED, Json(json!({ "manifest": manifest, "restartRequired": true, "warnings": warnings }))))
 }
 
-pub async fn cancel(State(s): State<AppState>, _a: LocalAdmin) -> AppResult<StatusCode> {
-    cancel_staged_restore(data_dir(&s)?).map_err(AppError::internal)?;
+/// D95: what the staged books will mean for the people on this PC. Users of the backup whose
+/// username or email a person of another company already has can't sign in until one of the two
+/// is changed (the directory keeps the person it has); and the person restoring may not be a
+/// user in the backup at all. Read from the staged books, nothing is changed.
+async fn restore_warnings(s: &AppState, me: &str) -> AppResult<Vec<String>> {
+    use sqlx::{ConnectOptions, Connection};
+    let staged = s.home()?.join(backup::restore::STAGING_DIR).join(crate::companies::BOOKS_FILE);
+    let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(&staged)
+        .read_only(true)
+        .connect()
+        .await
+        .map_err(AppError::internal)?;
+    let users: Vec<(String, String, Option<String>)> =
+        sqlx::query_as(r#"SELECT "id","username","email" FROM "users" ORDER BY "username""#)
+            .fetch_all(&mut conn)
+            .await
+            .map_err(AppError::internal)?;
+    conn.close().await.map_err(AppError::internal)?;
+
+    // People the other companies know stay in the directory after the restart.
+    let mut elsewhere = std::collections::HashSet::new();
+    for (id, db) in s.directory.books() {
+        if id != s.company_id {
+            let ids: Vec<String> = sqlx::query_scalar(r#"SELECT "id" FROM "users""#).fetch_all(db.read()).await?;
+            elsewhere.extend(ids);
+        }
+    }
+    let mut clashes = Vec::new();
+    let mut dconn = s.directory.read().acquire().await?;
+    for (id, username, email) in &users {
+        let clash =
+            |p: &Option<auth::directory::Person>| p.as_ref().is_some_and(|p| p.id != *id && elsewhere.contains(&p.id));
+        let mut found = auth::directory::find_by_username(&mut dconn, username).await?;
+        if !clash(&found) {
+            found = match email {
+                Some(e) => auth::directory::find_by_email(&mut dconn, e).await?,
+                None => None,
+            };
+        }
+        if clash(&found) {
+            clashes.push(username.clone());
+        }
+    }
+    let mut warnings = Vec::new();
+    if !users.iter().any(|(id, _, _)| id == me) {
+        warnings.push(
+            "You are not a user in this backup: after the restart you can't open this company. Its users from the backup can."
+                .to_string(),
+        );
+    }
+    if !clashes.is_empty() {
+        warnings.push(format!(
+            "Someone in another company on this PC already has the username or email of {}: they can't sign in to this company until one of the two is changed.",
+            clashes.join(", ")
+        ));
+    }
+    Ok(warnings)
+}
+
+pub async fn cancel(Books(s): Books, _a: LocalAdmin) -> AppResult<StatusCode> {
+    cancel_staged_restore(&s.home()?).map_err(AppError::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

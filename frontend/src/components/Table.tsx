@@ -8,10 +8,21 @@ interface Column<T> {
   className?: string;
 }
 
+/** What an empty list says, with a button to make the first record. */
+export interface TableEmpty {
+  title: string;
+  text?: string;
+  action?: { label: string; onClick: () => void };
+}
+
 interface TableProps<T> {
   columns: Column<T>[];
   data: T[];
   emptyMessage?: string;
+  /** Replaces the plain "No records found." with a title, a hint and a button. */
+  empty?: TableEmpty;
+  /** True until the first load answers: grey placeholder rows instead of "No records". */
+  loading?: boolean;
   /** Shows a box that filters the rows on screen. Off where the page has its own search. */
   searchable?: boolean;
 }
@@ -28,16 +39,36 @@ export default function Table<T extends { id: string }>({
   columns,
   data,
   emptyMessage = 'No records found.',
+  empty,
+  loading = false,
   searchable = true,
 }: TableProps<T>) {
   const [query, setQuery] = useState('');
 
+  if (loading && data.length === 0) {
+    return (
+      <div className="rounded-md border border-[#e0e0e0] bg-white overflow-hidden" aria-busy="true" aria-label="Loading">
+        <div className="bg-[#f5f5f5] border-b border-[#d9d9d9] flex gap-4 px-3 py-2">
+          {columns.slice(0, 6).map((c) => <span key={c.header} className="skeleton h-3 flex-1" />)}
+        </div>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <div key={i} className="flex gap-4 px-3 py-2.5 border-b border-[#efefef] last:border-b-0">
+            {columns.slice(0, 6).map((c, j) => <span key={c.header} className="skeleton h-3 flex-1" style={{ opacity: 1 - i * 0.15, maxWidth: j === 0 ? 90 : undefined }} />)}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   if (data.length === 0) {
     return (
-      <div className="bg-white border border-[#e0e0e0] rounded-md py-10 flex flex-col items-center text-center">
+      <div className="bg-white border border-[#e0e0e0] rounded-md py-10 flex flex-col items-center text-center" data-testid="table-empty">
         <Inbox size={28} strokeWidth={1.5} className="text-gray-400 mb-2" />
-        <p className="text-gray-700 text-sm font-medium">{emptyMessage}</p>
-        <p className="text-gray-400 text-xs mt-1">New records will appear here.</p>
+        <p className="text-gray-700 text-sm font-medium">{empty?.title ?? emptyMessage}</p>
+        <p className="text-gray-500 text-xs mt-1 max-w-md">{empty?.text ?? 'New records will appear here.'}</p>
+        {empty?.action && (
+          <button type="button" className="btn btn-primary mt-4" onClick={empty.action.onClick}>{empty.action.label}</button>
+        )}
       </div>
     );
   }

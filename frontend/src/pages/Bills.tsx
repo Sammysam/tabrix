@@ -3,7 +3,11 @@ import api, { errMsg } from '../api/client';
 import PageHeader from '../components/PageHeader';
 import { useCommand } from '../lib/commands';
 import Table from '../components/Table';
+import ActionMenu from '../components/ActionMenu';
+import { askConfirm } from '../lib/confirm';
 import StatusBadge from '../components/StatusBadge';
+import MoneySummary from '../components/MoneySummary';
+import { docStatusLabel, docStatusTone } from '../lib/docStatus';
 import Pagination from '../components/Pagination';
 import { money, moneyIn } from '../lib/money';
 import CurrencyPicker from '../components/CurrencyPicker';
@@ -27,6 +31,7 @@ export default function Bills() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const limit = 10;
 
   const [vendors, setVendors] = useState<any[]>([]);
@@ -51,7 +56,7 @@ export default function Bills() {
       setRows(r.data.data);
       setTotal(r.data.total);
       setTotalPages(r.data.totalPages);
-    });
+    }).finally(() => setLoaded(true));
 
   useEffect(() => { load(); }, [page]);
   useEffect(() => {
@@ -117,7 +122,7 @@ export default function Bills() {
     try {
       const { lines, ...rest } = form;
       const { currency, exchangeRate, ...doc } = rest;
-      await api.post('/bills', {
+      const { data: saved } = await api.post('/bills', {
         ...doc,
         currency: currency || undefined,
         exchangeRate: currency ? Number(exchangeRate) : undefined,
@@ -127,13 +132,15 @@ export default function Bills() {
       setShowForm(false);
       setForm({ vendorId: '', date: todayIso(), dueDate: addDays(todayIso(), 30), pricesIncludeTax: false, currency: '', exchangeRate: '', payableAccountId: '', lines: [emptyLine()] });
       load(1); setPage(1);
+      toast(`${saved.billNumber ?? 'Bill'} saved as a draft`, 'success', [{ label: 'Post now', onClick: () => action(saved.id, 'post') }]);
     } catch (err: any) {
       setError(err?.response?.data?.message ?? 'Failed to save bill');
     }
   };
 
   const navigate = useNavigate();
-  const action = async (id: string, ep: string) => {
+  const action = async (id: string, ep: string, number?: string) => {
+    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this bill'}? Its ledger entry is reversed.`))) return;
     try {
       await api.post(`/bills/${id}/${ep}`);
       toast(ep === 'post' ? 'Bill posted to the books' : ep === 'void' ? 'Bill voided' : 'Done');
@@ -146,6 +153,7 @@ export default function Bills() {
   return (
     <div>
       <PageHeader title="Bills" action={<button onClick={() => setShowForm(!showForm)} className="btn btn-primary">+ New Bill</button>} />
+      {!showForm && <MoneySummary kind="AP" refreshKey={rows} />}
 
       {error && <div className="mb-4 px-4 py-2.5 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg">{error}</div>}
 
@@ -262,19 +270,21 @@ export default function Bills() {
         </div>
       )}
 
-      <Table data={rows} columns={[
+      <Table data={rows} loading={!loaded}
+        empty={{ title: 'No bills yet', text: 'Enter the bills your suppliers send you. Tabrix keeps track of what you owe and when it is due.', action: { label: '+ New Bill', onClick: () => setShowForm(true) } }}
+        columns={[
         { header: '#',       accessor: (r) => <TxnLink entryId={(r as { journalEntryId?: string }).journalEntryId}>{r.billNumber}</TxnLink> },
         { header: 'Vendor',  accessor: (r) => r.vendor?.name ?? '—' },
         { header: 'Date',    accessor: (r) => fmtDate(r.date) },
         { header: 'Due',     accessor: (r) => (r.dueDate ? fmtDate(r.dueDate) : '—') },
         { header: 'Amount',  accessor: (r) => moneyIn(Number(r.totalAmount), r.currency) },
-        { header: 'Status',  accessor: (r) => <StatusBadge status={r.status} /> },
-        { header: 'Actions', accessor: (r) => (
-          <div className="flex gap-2">
-            {r.status === 'DRAFT'  && <button onClick={() => action(r.id, 'post')} className="btn-link">Post</button>}
-            {r.status === 'POSTED' && <button onClick={() => navigate(`/payments?bill=${r.id}`)} className="btn-link">Pay bill</button>}
-            {r.status === 'POSTED' && <button onClick={() => action(r.id, 'void')} className="btn-link" style={{ color: '#dc2626' }}>Void</button>}
-          </div>
+        { header: 'Status',  accessor: (r) => <StatusBadge status={docStatusTone(r.status, r.dueDate)} label={docStatusLabel(r.status, r.dueDate)} /> },
+        { header: '', accessor: (r) => (
+          <ActionMenu items={[
+            ...(r.status === 'DRAFT'  ? [{ label: 'Post', onSelect: () => action(r.id, 'post') }] : []),
+            ...(r.status === 'POSTED' ? [{ label: 'Pay bill', onSelect: () => navigate(`/payments?bill=${r.id}`) }] : []),
+            ...(r.status === 'POSTED' ? [{ label: 'Void', onSelect: () => action(r.id, 'void', r.billNumber), danger: true }] : []),
+          ]} />
         )},
       ]} />
       <Pagination page={page} totalPages={totalPages} total={total} limit={limit} onPage={(p) => { setPage(p); load(p); }} />

@@ -2,23 +2,21 @@
 //! lives in `ledger::entries`). Anyone signed in may read it; only an Administrator may move it.
 
 use crate::body::JsonBody;
-use crate::extract::CurrentUser;
-use crate::state::AppState;
+use crate::extract::{Books, CurrentUser};
 use app_core::time::{is_date_format, today_local};
 use app_core::{AppError, AppResult};
-use axum::extract::State;
 use axum::Json;
 use ledger::entries;
 use serde_json::{json, Value};
 
-pub async fn lock_get(State(s): State<AppState>, _user: CurrentUser) -> AppResult<Json<Value>> {
+pub async fn lock_get(Books(s): Books, _user: CurrentUser) -> AppResult<Json<Value>> {
     let mut conn = s.db.read().acquire().await?;
     Ok(Json(json!({ "lockedThrough": entries::locked_through(&mut conn).await? })))
 }
 
 /// Body `{"lockedThrough": "YYYY-MM-DD"}` locks everything up to and including that date;
 /// `{"lockedThrough": null}` unlocks. The date may not be after today.
-pub async fn lock_set(State(s): State<AppState>, user: CurrentUser, body: JsonBody) -> AppResult<Json<Value>> {
+pub async fn lock_set(Books(s): Books, user: CurrentUser, body: JsonBody) -> AppResult<Json<Value>> {
     if !user.user.is_admin() {
         return Err(AppError::Forbidden("Only an administrator can change the lock date".into()));
     }

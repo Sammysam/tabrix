@@ -11,14 +11,17 @@ import { lineCodes, taxInGross, useTaxCodes } from '../lib/taxes';
 import { isMoney } from '../lib/accountChoices';
 import { toast } from '../lib/toast';
 import TxnLink from '../components/TxnLink';
+import ActionMenu from '../components/ActionMenu';
+import { askConfirm } from '../lib/confirm';
 
-interface Expense { id: string; expenseNumber: string; date: string; description: string; amount: number; status: string }
+interface Expense { id: string; expenseNumber: string; date: string; description: string; amount: number; status: string; expenseAccountId?: string; paymentAccountId?: string }
 
 export default function Expenses() {
   const [rows, setRows] = useState<Expense[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const limit = 10;
 
   const [accounts, setAccounts] = useState<any[]>([]);
@@ -36,7 +39,7 @@ export default function Expenses() {
       setRows(r.data.data);
       setTotal(r.data.total);
       setTotalPages(r.data.totalPages);
-    });
+    }).finally(() => setLoaded(true));
 
   useEffect(() => { load(); }, [page]);
   useEffect(() => { api.get('/accounts').then((r) => setAccounts(r.data)); }, []);
@@ -48,21 +51,33 @@ export default function Expenses() {
     e.preventDefault();
     setError('');
     try {
-      await api.post('/expenses', { ...form, amount: Number(form.amount), taxCodeId: form.taxCodeId || undefined });
+      const { data: saved } = await api.post('/expenses', { ...form, amount: Number(form.amount), taxCodeId: form.taxCodeId || undefined });
       setShowForm(false);
       setForm({ date: todayIso(), description: '', amount: '', expenseAccountId: '', paymentAccountId: '', receiptUrl: '', taxCodeId: region().defaultPurchaseTax });
       load(1); setPage(1);
+      toast(`${saved.expenseNumber ?? 'Expense'} saved as a draft`, 'success', [{ label: 'Post now', onClick: () => action(saved.id, 'post') }]);
     } catch (err: any) {
       setError(err?.response?.data?.message ?? 'Failed to save expense');
     }
   };
 
-  const action = async (id: string, ep: string) => {
-    try { await api.post(`/expenses/${id}/${ep}`); load(); }
-    catch (err: any) { toast(err?.response?.data?.message ?? 'Action failed'); }
+  const action = async (id: string, ep: string, number?: string) => {
+    if (ep === 'void' && !(await askConfirm(`Void ${number ?? 'this expense'}? Its ledger entry is reversed.`))) return;
+    try {
+      await api.post(`/expenses/${id}/${ep}`);
+      toast(ep === 'post' ? 'Expense posted to the books' : 'Expense voided');
+      load();
+    }
+    catch (err: any) { toast(err?.response?.data?.message ?? 'Action failed', 'error'); }
   };
 
   const fmt = (v: number) => money(Number(v));
+
+  /** An account's name for the list (the form's account list holds every account). */
+  const accountName = (id?: string) => {
+    const a = accounts.find((x: { id: string }) => x.id === id);
+    return a ? a.name : '—';
+  };
 
   return (
     <div>
@@ -117,17 +132,21 @@ export default function Expenses() {
         </div>
       )}
 
-      <Table data={rows} columns={[
+      <Table data={rows} loading={!loaded}
+        empty={{ title: 'No expenses yet', text: 'Record money you spent straight away — rent, fuel, office supplies. For a supplier bill you pay later, use Bills.', action: { label: '+ New Expense', onClick: () => setShowForm(true) } }}
+        columns={[
         { header: '#',           accessor: (r) => <TxnLink entryId={(r as { journalEntryId?: string }).journalEntryId}>{r.expenseNumber}</TxnLink> },
         { header: 'Date',        accessor: 'date' },
         { header: 'Description', accessor: 'description' },
+        { header: 'Account',     accessor: (r) => <span className="text-gray-700">{accountName(r.expenseAccountId)}</span> },
+        { header: 'Paid from',   className: 'text-left', accessor: (r) => <span className="text-gray-700">{accountName(r.paymentAccountId)}</span> },
         { header: 'Amount',      accessor: (r) => fmt(r.amount) },
-        { header: 'Status',      accessor: (r) => <StatusBadge status={r.status} /> },
-        { header: 'Actions',     accessor: (r) => (
-          <div className="flex gap-2">
-            {r.status === 'DRAFT'  && <button onClick={() => action(r.id, 'post')} className="btn-link">Post</button>}
-            {r.status === 'POSTED' && <button onClick={() => action(r.id, 'void')} className="btn-link" style={{ color: '#dc2626' }}>Void</button>}
-          </div>
+        { header: 'Status',      accessor: (r) => <StatusBadge status={r.status} label={r.status.charAt(0) + r.status.slice(1).toLowerCase()} /> },
+        { header: '',            accessor: (r) => (
+          <ActionMenu items={[
+            ...(r.status === 'DRAFT' ? [{ label: 'Post', onSelect: () => action(r.id, 'post') }] : []),
+            ...(r.status === 'POSTED' ? [{ label: 'Void', onSelect: () => action(r.id, 'void', r.expenseNumber), danger: true }] : []),
+          ]} />
         )},
       ]} />
       <Pagination page={page} totalPages={totalPages} total={total} limit={limit} onPage={(p) => { setPage(p); load(p); }} />

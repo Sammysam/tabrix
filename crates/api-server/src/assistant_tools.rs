@@ -3,7 +3,7 @@
 //! writes anything. The model gets a short text; the person also gets a table (`Card`).
 
 use crate::state::AppState;
-use app_core::money::{whole_units, Money};
+use app_core::money::{request_whole_units, Money};
 use app_core::time::today_local;
 use app_core::{AppError, AppResult};
 use assistant::{Card, ToolFuture, ToolOutput, Tools};
@@ -314,7 +314,7 @@ pub fn fmt(m: Money) -> String {
         }
         grouped.push(ch);
     }
-    if whole_units() {
+    if request_whole_units() {
         format!("{sign}{grouped}")
     } else {
         format!("{sign}{grouped}.{:02}", abs % 100)

@@ -19,6 +19,8 @@ use std::path::Path;
 use std::time::Duration;
 
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/sqlite");
+/// The directory shared by every company on this PC (people and their sign-in, the companies).
+pub static DIRECTORY_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/directory");
 
 const READ_POOL_SIZE: u32 = 4;
 
@@ -75,8 +77,17 @@ fn base_options(path: &Path) -> SqliteConnectOptions {
 }
 
 impl Db {
-    /// Opens (creating if needed) the database at `path` and applies pending migrations.
+    /// Opens (creating if needed) a company's books at `path` and applies pending migrations.
     pub async fn open(path: &Path) -> AppResult<Db> {
+        Self::open_with(path, &MIGRATOR).await
+    }
+
+    /// Opens (creating if needed) the directory at `path` and applies its migrations.
+    pub async fn open_directory(path: &Path) -> AppResult<Db> {
+        Self::open_with(path, &DIRECTORY_MIGRATOR).await
+    }
+
+    async fn open_with(path: &Path, migrator: &'static sqlx::migrate::Migrator) -> AppResult<Db> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(AppError::internal)?;
         }
@@ -85,8 +96,10 @@ impl Db {
             .min_connections(1)
             .connect_with(base_options(path).create_if_missing(true))
             .await?;
-        accept_cleaned_baseline(&writer).await?;
-        MIGRATOR.run(&writer).await?;
+        if std::ptr::eq(migrator, &MIGRATOR) {
+            accept_cleaned_baseline(&writer).await?;
+        }
+        migrator.run(&writer).await?;
 
         let reader = SqlitePoolOptions::new()
             .max_connections(READ_POOL_SIZE)

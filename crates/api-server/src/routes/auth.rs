@@ -6,13 +6,13 @@
 //! refused once 2FA is enabled.
 
 use crate::body::JsonBody;
-use crate::extract::CurrentUser;
+use crate::extract::{Books, CurrentUser};
 use crate::local_verify::Verification;
 use crate::state::AppState;
 use app_core::{AppError, AppResult};
 use auth::password::Verified;
 use auth::{recovery, totp, users, Stage, User};
-use axum::extract::{FromRequestParts, State};
+use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
@@ -64,7 +64,7 @@ async fn reject_login(
 
 /// `POST /api/auth/login` (public, 200).
 pub async fn login(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     JsonBody(body): JsonBody,
 ) -> AppResult<Json<Value>> {
@@ -75,12 +75,26 @@ pub async fn login(
     }
     // D84: the box takes an email or a username; attempts count against the account's username
     // (or the text typed when no account matches), so the two can't be used to double the tries.
-    let found = users::get_for_sign_in(&state.db, &username).await?;
-    let username = found.as_ref().map_or_else(|| username.trim().to_lowercase(), |u| u.username.clone());
+    let person = auth::directory::get_for_sign_in(&state.directory, &username).await?;
+    let username = person.as_ref().map_or_else(|| username.trim().to_lowercase(), |p| p.username.clone());
     let throttle_key = throttle_key("login", local, &username);
     state.throttle.begin(&throttle_key).map_err(throttled)?;
     let started = tokio::time::Instant::now();
 
+    // D95: the company this sign-in opens (its books hold the person's role there).
+    let wanted = body.get("companyId").and_then(Value::as_str);
+    let company = match &person {
+        Some(p) => choose_company(&state, &p.id, wanted).await?,
+        None => None,
+    };
+    let state = match &company {
+        Some(id) => state.for_company(Some(id))?,
+        None => state,
+    };
+    let found = match &person {
+        Some(p) => users::get_signed_in(&state.directory, &state.db, &p.id).await?,
+        None => None,
+    };
     let Some(user) = found else {
         users::burn_equivalent_time(&password).await?;
         return Err(reject_login(&state, started, None, &username).await);
@@ -94,26 +108,58 @@ pub async fn login(
         return Err(AppError::Forbidden("Account is inactive".into()));
     }
     state.throttle.reset(&throttle_key);
+    if let Err(e) = auth::directory::set_last_company(&state.directory, &user.id, &state.company_id).await {
+        tracing::warn!("could not remember the company opened: {e}");
+    }
     if needs_rehash {
-        if let Err(e) = users::upgrade_password_hash(&state.db, &user.id, &password).await {
+        if let Err(e) = users::upgrade_password_hash(&state.directory, &state.db, &user.id, &password).await {
             tracing::error!(user = %user.id, "could not upgrade legacy password hash: {e}");
         }
     }
     audit_login(&state, Some(&user.id), &user.username, "Logged in", 200).await;
 
-    let temp_token = state.jwt.sign(&user.id, &user.username, Stage::Pre2fa)?;
+    let temp_token = state.jwt.sign_for(&user.id, &user.username, Stage::Pre2fa, Some(&state.company_id))?;
     if user.is_two_factor_enabled {
         return Ok(Json(json!({ "tempToken": temp_token, "requiresTwoFactor": true, "isNewUser": false })));
     }
     // D16: two-factor sign-in is optional. Without it the password step signs the user in;
     // the user can turn it on later (setup/enable accept the signed-in token).
-    let access = state.jwt.sign(&user.id, &user.username, Stage::Authenticated)?;
+    let access = state.jwt.sign_for(&user.id, &user.username, Stage::Authenticated, Some(&state.company_id))?;
     Ok(Json(json!({
         "tempToken": temp_token,
         "requiresTwoFactor": false,
         "isNewUser": false,
         "accessToken": access,
     })))
+}
+
+/// D95: the company a sign-in opens: `wanted` if the person is switched on there, else the one
+/// they opened last if they still are, else the first that has them switched on; someone
+/// switched off everywhere gets the first company that has them (and its "inactive" answer).
+/// `None` when no open company has them.
+pub(crate) async fn choose_company(
+    state: &AppState,
+    person_id: &str,
+    wanted: Option<&str>,
+) -> AppResult<Option<String>> {
+    let all = auth::directory::memberships(&state.directory, person_id).await?;
+    let on = |id: &str| all.iter().any(|m| m.active && m.company_id == id);
+    if let Some(w) = wanted.filter(|w| on(w)) {
+        return Ok(Some(w.to_string()));
+    }
+    if let Some(last) = auth::directory::last_company(&state.directory, person_id).await?.filter(|l| on(l)) {
+        return Ok(Some(last));
+    }
+    Ok(all.iter().find(|m| m.active).or(all.first()).map(|m| m.company_id.clone()))
+}
+
+/// The state of the company a person works in (see [`choose_company`]), for writing their
+/// password resets and lookups in its activity log; the first company when none has them.
+async fn home_state(state: &AppState, person_id: &str) -> AppResult<AppState> {
+    match choose_company(state, person_id, None).await? {
+        Some(id) => state.for_company(Some(&id)),
+        None => Ok(state.clone()),
+    }
 }
 
 /// Reference `extractUserId`: accepts a `pre_2fa` or `authenticated` token from the header.
@@ -124,8 +170,10 @@ async fn user_from_header(state: &AppState, headers: &HeaderMap) -> AppResult<Us
         return Err(AppError::Unauthorized("Missing token".into()));
     }
     let claims = state.jwt.verify(&token).ok_or_else(|| AppError::Unauthorized("Invalid token".into()))?;
-    let user = users::get_by_id(&state.db, &claims.sub).await?.ok_or_else(AppError::unauthorized_default)?;
-    if !auth::sessions::still_valid(&state.db, &user.id, claims.iat).await? {
+    let user = users::get_signed_in(&state.directory, &state.db, &claims.sub)
+        .await?
+        .ok_or_else(AppError::unauthorized_default)?;
+    if !auth::sessions::still_valid(&state.directory, &user.id, claims.iat).await? {
         return Err(AppError::unauthorized_default());
     }
     if !user.is_active {
@@ -135,7 +183,7 @@ async fn user_from_header(state: &AppState, headers: &HeaderMap) -> AppResult<Us
 }
 
 /// `GET /api/auth/2fa/setup` (public route; token in header).
-pub async fn setup_2fa(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Json<Value>> {
+pub async fn setup_2fa(Books(state): Books, headers: HeaderMap) -> AppResult<Json<Value>> {
     let user = user_from_header(&state, &headers).await?;
     if user.is_two_factor_enabled {
         return Err(AppError::Forbidden(
@@ -143,7 +191,7 @@ pub async fn setup_2fa(State(state): State<AppState>, headers: HeaderMap) -> App
         ));
     }
     let secret = totp::generate_secret();
-    users::set_two_factor_secret(&state.db, &user.id, &secret).await?;
+    users::set_two_factor_secret(&state.directory, &state.db, &user.id, &secret).await?;
     let qr_code = totp::qr_data_url(&totp::otpauth_url(&user.username, &secret))?;
     Ok(Json(json!({ "qrCode": qr_code, "secret": secret })))
 }
@@ -195,7 +243,7 @@ fn check_code(state: &AppState, local: bool, user: &User, secret: &str, code: &s
 
 /// `POST /api/auth/2fa/enable` (public route; 200).
 pub async fn enable_2fa(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     headers: HeaderMap,
     JsonBody(body): JsonBody,
@@ -206,14 +254,14 @@ pub async fn enable_2fa(
         .clone()
         .ok_or_else(|| AppError::bad_request("Set up two-factor authentication first"))?;
     check_code(&state, local, &user, &secret, &code_of(&body))?;
-    users::enable_two_factor(&state.db, &user.id).await?;
-    let access = state.jwt.sign(&user.id, &user.username, Stage::Authenticated)?;
+    users::enable_two_factor(&state.directory, &state.db, &user.id).await?;
+    let access = state.jwt.sign_for(&user.id, &user.username, Stage::Authenticated, Some(&state.company_id))?;
     Ok(Json(json!({ "accessToken": access })))
 }
 
 /// `POST /api/auth/2fa/verify` (public route; 200).
 pub async fn verify_2fa(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     headers: HeaderMap,
     JsonBody(body): JsonBody,
@@ -224,7 +272,7 @@ pub async fn verify_2fa(
         _ => return Err(AppError::Unauthorized("2FA not configured".into())),
     };
     check_code(&state, local, &user, &secret, &code_of(&body))?;
-    let access = state.jwt.sign(&user.id, &user.username, Stage::Authenticated)?;
+    let access = state.jwt.sign_for(&user.id, &user.username, Stage::Authenticated, Some(&state.company_id))?;
     Ok(Json(json!({ "accessToken": access })))
 }
 
@@ -269,28 +317,29 @@ impl Drop for PromptGuard {
 
 /// `GET /api/auth/first-run` (public, D17): whether the app still needs its first
 /// administrator, and whether this browser may create it (only on the main PC).
-pub async fn first_run_status(State(state): State<AppState>, FromThisPc(local): FromThisPc) -> AppResult<Json<Value>> {
-    let needs_setup = !users::any_users(&state.db).await?;
+pub async fn first_run_status(Books(state): Books, FromThisPc(local): FromThisPc) -> AppResult<Json<Value>> {
+    let needs_setup = !auth::directory::any_people(&state.directory).await?;
     Ok(Json(json!({ "needsSetup": needs_setup, "canSetUpHere": needs_setup && local })))
 }
 
 /// `POST /api/auth/first-run` (public, D17): creates the first administrator. Refused once any
 /// user exists, and refused from other PCs, so a LAN client can never claim a fresh install.
 pub async fn first_run_create(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
     if !local {
         return Err(AppError::Forbidden("The first administrator can only be created on the main PC".into()));
     }
-    if users::any_users(&state.db).await? {
+    if auth::directory::any_people(&state.directory).await? {
         return Err(AppError::Forbidden("The app is already set up. Sign in instead.".into()));
     }
     let dto = crate::validate::create_user(body.object())?;
-    let user = users::create_first_admin(&state.db, &dto.username, dto.email.as_deref(), &dto.password)
-        .await?
-        .ok_or_else(|| AppError::Forbidden("The app is already set up. Sign in instead.".into()))?;
+    let user =
+        users::create_first_admin(&state.directory, &state.db, &dto.username, dto.email.as_deref(), &dto.password)
+            .await?
+            .ok_or_else(|| AppError::Forbidden("The app is already set up. Sign in instead.".into()))?;
     audit::record(
         &state.db,
         audit::NewEntry {
@@ -304,9 +353,9 @@ pub async fn first_run_create(
         },
     )
     .await;
-    let access = state.jwt.sign(&user.id, &user.username, Stage::Authenticated)?;
+    let access = state.jwt.sign_for(&user.id, &user.username, Stage::Authenticated, Some(&state.company_id))?;
     // D49: the first administrator gets a recovery key straight away; the page shows it once.
-    let recovery_key = recovery::issue(&state.db, &user.id).await?;
+    let recovery_key = recovery::issue(&state.directory, &state.db, &user.id).await?;
     Ok((StatusCode::CREATED, Json(json!({ "accessToken": access, "recoveryKey": recovery_key }))))
 }
 
@@ -339,7 +388,7 @@ fn text(body: &serde_json::Map<String, Value>, key: &str) -> String {
 /// `GET /api/auth/recovery/options` (public, D49): which ways of resetting a forgotten password
 /// this browser can use. The recovery key always; Windows verification only in the desktop app
 /// on the main PC.
-pub async fn recovery_options(State(state): State<AppState>, FromThisPc(local): FromThisPc) -> Json<Value> {
+pub async fn recovery_options(Books(state): Books, FromThisPc(local): FromThisPc) -> Json<Value> {
     Json(json!({ "recoveryKey": true, "windows": local && state.windows_verifier.is_some() }))
 }
 
@@ -351,7 +400,7 @@ const RECOVERY_WINDOWS_PATH: &str = "/api/auth/recovery/windows";
 /// one. A wrong username and a wrong key get the same answer, and failures are throttled per
 /// username (apart from sign-in failures).
 pub async fn recover_with_key(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     body: JsonBody,
 ) -> AppResult<Json<Value>> {
@@ -366,13 +415,15 @@ pub async fn recover_with_key(
     let password = crate::validate::reset_password(obj)?;
     let throttle_key = throttle_key("recovery", local, &username);
     state.recovery_throttle.begin(&throttle_key).map_err(throttled)?;
-    match recovery::reset_with_key(&state.db, &username, &key, &password).await? {
-        Some((user, next)) => {
+    match recovery::reset_with_key(&state.directory, &username, &key, &password).await? {
+        Some((person, next)) => {
             state.recovery_throttle.reset(&throttle_key);
             unlock_sign_in(&state, &username);
+            let home = home_state(&state, &person.id).await?;
+            let user = users::get_signed_in(&home.directory, &home.db, &person.id).await?;
             audit_auth(
-                &state,
-                Some(&user),
+                &home,
+                user.as_ref(),
                 &username,
                 "Reset the password with the recovery key",
                 RECOVERY_KEY_PATH,
@@ -393,7 +444,7 @@ pub async fn recover_with_key(
 /// running Tabrix (Windows Hello or the Windows password); then the password is set and a
 /// new recovery key issued.
 pub async fn recover_with_windows(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     body: JsonBody,
 ) -> AppResult<Json<Value>> {
@@ -425,16 +476,20 @@ pub async fn recover_with_windows(
     let message = format!("Confirm it's you to reset the Tabrix password of {username}.");
     match verifier.verify(message).await {
         Verification::Verified => {
-            let Some((user, next)) = recovery::reset_for_windows_owner(&state.db, &username, &password).await? else {
+            let Some((person, next)) =
+                recovery::reset_for_windows_owner(&state.directory, &username, &password).await?
+            else {
                 audit_auth(&state, None, &username, "Failed password recovery (Windows)", RECOVERY_WINDOWS_PATH, 400)
                     .await;
                 return Err(AppError::bad_request("There is no Tabrix user with that username."));
             };
             state.recovery_throttle.reset(&throttle_key);
             unlock_sign_in(&state, &username);
+            let home = home_state(&state, &person.id).await?;
+            let user = users::get_signed_in(&home.directory, &home.db, &person.id).await?;
             audit_auth(
-                &state,
-                Some(&user),
+                &home,
+                user.as_ref(),
                 &username,
                 "Reset the password with Windows sign-in",
                 RECOVERY_WINDOWS_PATH,
@@ -460,7 +515,7 @@ const NO_USERNAME_FOR_KEY: &str = "That recovery key doesn't match any user. Che
 /// other user; the key stays valid. Failures are throttled per side (this PC / other PCs), since
 /// there is no username to count them by, and logged.
 pub async fn username_with_key(
-    State(state): State<AppState>,
+    Books(state): Books,
     FromThisPc(local): FromThisPc,
     body: JsonBody,
 ) -> AppResult<Json<Value>> {
@@ -470,19 +525,21 @@ pub async fn username_with_key(
     }
     let throttle_key = throttle_key("username-key", local, "");
     state.recovery_throttle.begin(&throttle_key).map_err(throttled)?;
-    match recovery::user_for_key(&state.db, &key).await? {
-        Some(user) => {
+    match recovery::person_for_key(&state.directory, &key).await? {
+        Some(person) => {
             state.recovery_throttle.reset(&throttle_key);
+            let home = home_state(&state, &person.id).await?;
+            let user = users::get_signed_in(&home.directory, &home.db, &person.id).await?;
             audit_auth(
-                &state,
-                Some(&user),
-                &user.username,
+                &home,
+                user.as_ref(),
+                &person.username,
                 "Looked up the username with the recovery key",
                 USERNAME_KEY_PATH,
                 200,
             )
             .await;
-            Ok(Json(json!({ "username": user.username, "email": user.email })))
+            Ok(Json(json!({ "username": person.username, "email": person.email })))
         }
         None => {
             audit_auth(&state, None, "(unknown)", "Failed username lookup", USERNAME_KEY_PATH, 400).await;
@@ -495,10 +552,7 @@ pub async fn username_with_key(
 /// only on the main PC in the desktop app, after Windows confirms the person is the Windows user
 /// that runs Tabrix. That Windows account can already open the data folder, so listing the
 /// active users' names and roles (nothing else) discloses nothing new to it.
-pub async fn usernames_with_windows(
-    State(state): State<AppState>,
-    FromThisPc(local): FromThisPc,
-) -> AppResult<Json<Value>> {
+pub async fn usernames_with_windows(Books(state): Books, FromThisPc(local): FromThisPc) -> AppResult<Json<Value>> {
     if !local {
         return Err(AppError::Forbidden(
             "Finding usernames with Windows sign-in works only on the main PC where Tabrix is installed".into(),
@@ -515,7 +569,7 @@ pub async fn usernames_with_windows(
     match verifier.verify("Confirm it's you to see the Tabrix usernames on this PC.".to_string()).await {
         Verification::Verified => {
             state.recovery_throttle.reset(&throttle_key);
-            let rows = recovery::active_usernames(&state.db).await?;
+            let rows = recovery::active_usernames(&state.directory).await?;
             audit_auth(
                 &state,
                 None,
@@ -539,8 +593,8 @@ pub async fn usernames_with_windows(
 }
 
 /// `GET /api/auth/recovery-key` (signed in, D49): whether the signed-in user has a recovery key.
-pub async fn recovery_key_status(State(state): State<AppState>, current: CurrentUser) -> AppResult<Json<Value>> {
-    let created = recovery::created_at(&state.db, &current.user.id).await?;
+pub async fn recovery_key_status(Books(state): Books, current: CurrentUser) -> AppResult<Json<Value>> {
+    let created = recovery::created_at(&state.directory, &current.user.id).await?;
     Ok(Json(json!({ "hasKey": created.is_some(), "createdAt": created })))
 }
 
@@ -548,7 +602,7 @@ pub async fn recovery_key_status(State(state): State<AppState>, current: Current
 /// the signed-in user, replacing the old one. Needs the user's own password, so an unattended
 /// signed-in screen is not enough; never through a Claude key.
 pub async fn create_recovery_key(
-    State(state): State<AppState>,
+    Books(state): Books,
     current: CurrentUser,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -563,7 +617,7 @@ pub async fn create_recovery_key(
         return Err(AppError::bad_request("That is not your current password"));
     }
     state.recovery_throttle.reset(&throttle_key);
-    let key = recovery::issue(&state.db, &user.id).await?;
+    let key = recovery::issue(&state.directory, &state.db, &user.id).await?;
     audit_auth(&state, Some(&user), &user.username, "Created a recovery key", "/api/auth/recovery-key", 201).await;
     Ok((StatusCode::CREATED, Json(json!({ "recoveryKey": key }))))
 }

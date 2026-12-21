@@ -53,7 +53,8 @@ export default function Items() {
   const [history, setHistory] = useState<Item | null>(null);
   const [deleting, setDeleting] = useState<Item | null>(null);
 
-  const load = () => api.get('/items').then((r) => setItems(r.data));
+  const [loaded, setLoaded] = useState(false);
+  const load = () => api.get('/items').then((r) => setItems(r.data)).finally(() => setLoaded(true));
   useEffect(() => {
     load();
     api.get('/accounts').then((r) => setAccounts(r.data));
@@ -111,10 +112,20 @@ export default function Items() {
         <label className="flex items-center gap-1.5 text-xs text-gray-700"><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
       </div>
 
-      {shown.length === 0 ? (
-        <div className="card text-center py-10 text-sm text-gray-600">
+      {!loaded ? (
+        <div className="rounded-md border border-[#e0e0e0] bg-white p-3 space-y-3" aria-busy="true" aria-label="Loading">
+          {[0, 1, 2, 3, 4].map((i) => <span key={i} className="skeleton h-3" style={{ opacity: 1 - i * 0.15 }} />)}
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="card text-center py-10 text-sm text-gray-600" data-testid="table-empty">
           <PackagePlus size={28} className="mx-auto mb-2 text-gray-400" />
-          {items.length ? 'Nothing matches these filters.' : 'No products or services yet. Add the things you sell, then pick them on invoices and bills.'}
+          {items.length ? 'Nothing matches these filters.' : (
+            <>
+              <p className="font-medium text-gray-700">No products or services yet</p>
+              <p className="text-xs text-gray-500 mt-1">Add the things you sell and buy, then pick them on invoices and bills — prices and accounts fill in for you.</p>
+              {canEdit && <button type="button" className="btn btn-primary mt-4" onClick={() => setEditing('new')}>+ New product or service</button>}
+            </>
+          )}
         </div>
       ) : (
         <div className="rounded-md border border-[#e0e0e0] bg-white overflow-x-auto">

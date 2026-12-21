@@ -6,6 +6,7 @@ pub mod assistant;
 pub mod audit_logs;
 pub mod auth;
 pub mod books;
+pub mod companies;
 pub mod conversions;
 pub mod employees;
 pub mod imports;
@@ -44,6 +45,9 @@ pub fn api_router() -> Router<AppState> {
         .route("/auth/2fa/enable", post(auth::enable_2fa))
         .route("/auth/2fa/verify", post(auth::verify_2fa))
         .route("/auth/me", get(auth::me))
+        // D95: several companies on one PC.
+        .route("/companies", get(companies::list).post(companies::create))
+        .route("/companies/{id}/open", post(companies::open))
         .route("/auth/recovery/options", get(auth::recovery_options))
         .route("/auth/recovery/key", post(auth::recover_with_key))
         .route("/auth/recovery/windows", post(auth::recover_with_windows))
@@ -52,6 +56,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/auth/recovery-key", get(auth::recovery_key_status).post(auth::create_recovery_key))
         .route("/users", get(users::list).post(users::create))
         .route("/users/last-sign-in", get(users::last_sign_ins))
+        .route("/users/existing", post(users::add_existing))
         .route("/users/{id}", patch(users::update))
         .route("/users/{id}/reset-password", post(users::reset_password))
         .route("/users/{id}/reset-2fa", post(users::reset_two_factor))
@@ -119,6 +124,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/reports/balance-sheet", get(reports::balance_sheet))
         .route("/reports/cash-flow", get(reports::cash_flow))
         .route("/reports/tax", get(reports::tax_return))
+        .route("/reports/sales-by-customer", get(reports::sales_by_customer))
         .route("/tax-codes", get(taxes::list).post(taxes::create))
         .route("/tax-codes/{id}", patch(taxes::update).delete(taxes::remove))
         .route("/reports/ar-aging", get(reports::ar_aging))

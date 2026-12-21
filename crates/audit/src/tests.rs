@@ -27,6 +27,15 @@ fn summaries_match_reference_output() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn ask_tabby_actions_are_named() {
+    assert_eq!(summarize("PUT", "/api/assistant/preference"), "Changed the Ask Tabby setting");
+    assert_eq!(summarize("PUT", "/api/assistant/model/choose"), "Chose the Ask Tabby model");
+    assert_eq!(summarize("POST", "/api/assistant/model/download"), "Started the Ask Tabby model download");
+    assert_eq!(summarize("POST", "/api/assistant/model/cancel"), "Cancelled the Ask Tabby model download");
+    assert_eq!(summarize("DELETE", "/api/assistant/model"), "Removed the Ask Tabby model");
+}
+
 async fn fresh() -> AppResult<(tempfile::TempDir, Db)> {
     let dir = tempfile::tempdir().map_err(AppError::internal)?;
     let db = Db::open(&dir.path().join("t.db")).await?;

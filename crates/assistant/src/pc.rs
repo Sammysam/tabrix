@@ -4,9 +4,11 @@
 use serde::Serialize;
 use std::path::Path;
 
-/// Shown on the screen; keep in step with `fits`.
-pub const MINIMUM: &str = "4-core processor from about 2015 or later (with AVX2), 8 GB memory, 4 GB free disk";
-pub const RECOMMENDED: &str = "6 to 8 or more cores, 16 GB memory, 6 GB or more free disk on an SSD";
+use crate::catalog::{self, Model};
+
+/// The standard model's specs, shown as the general minimum and recommended specs.
+pub const MINIMUM: &str = catalog::TRAINED.minimum.text;
+pub const RECOMMENDED: &str = catalog::TRAINED.recommended.text;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,7 +19,7 @@ pub struct PcCheck {
     pub avx2: Option<bool>,
     pub memory_gb: Option<f64>,
     pub free_disk_gb: Option<f64>,
-    /// "recommended", "minimum" or "below".
+    /// For the standard model: "recommended", "minimum" or "below".
     pub fits: &'static str,
 }
 
@@ -30,28 +32,49 @@ pub fn check(data_dir: &Path) -> PcCheck {
     let avx2 = avx2();
     let memory_gb = sys::memory_bytes().map(|b| round1(b as f64 / 1_073_741_824.0));
     let free_disk_gb = sys::free_bytes(data_dir).map(|b| round1(b as f64 / 1_073_741_824.0));
-    let fits = fits(threads, avx2, memory_gb, free_disk_gb);
+    let fits = grade(&catalog::TRAINED, threads, avx2, memory_gb, free_disk_gb);
     PcCheck { threads, avx2, memory_gb, free_disk_gb, fits }
 }
 
-/// Unknown values are given the benefit of the doubt.
-fn fits(threads: usize, avx2: Option<bool>, memory_gb: Option<f64>, free_disk_gb: Option<f64>) -> &'static str {
-    let mem = memory_gb.unwrap_or(8.0);
-    let disk = free_disk_gb.unwrap_or(5.0);
-    // Windows reports a little less than the installed memory (8 GB shows as about 7.8).
-    if avx2 == Some(false) || threads < 4 || mem < 7.5 || disk < 4.0 {
+/// How this PC suits `model`: "recommended", "minimum" or "below".
+pub fn fits_model(pc: &PcCheck, model: &Model) -> &'static str {
+    grade(model, pc.threads, pc.avx2, pc.memory_gb, pc.free_disk_gb)
+}
+
+/// Unknown values never make a PC "below"; unknown memory is never "recommended" (so the larger
+/// model is not recommended to a PC whose memory could not be read).
+fn grade(
+    model: &Model,
+    threads: usize,
+    avx2: Option<bool>,
+    memory_gb: Option<f64>,
+    free_disk_gb: Option<f64>,
+) -> &'static str {
+    let (min, rec) = (&model.minimum, &model.recommended);
+    if avx2 == Some(false)
+        || threads < min.threads
+        || memory_gb.is_some_and(|m| m < min.memory_gb)
+        || free_disk_gb.is_some_and(|d| d < min.disk_gb)
+    {
         "below"
-    } else if threads >= 6 && mem >= 15.0 && disk >= 6.0 {
+    } else if threads >= rec.threads
+        && memory_gb.is_some_and(|m| m >= rec.memory_gb)
+        && free_disk_gb.is_none_or(|d| d >= rec.disk_gb)
+    {
         "recommended"
     } else {
         "minimum"
     }
 }
 
-/// The model for this PC: there is only Tabrix's own trained model (D86). `pc` is kept so
-/// the screens can still warn when the PC is below the minimum.
-pub fn recommended_model(_pc: &PcCheck) -> &'static str {
-    crate::catalog::TRAINED.id
+/// D94: the model for this PC — the precise one where it runs smoothly (8 or more threads, 16 GB
+/// of memory, room on the disk), otherwise the standard one.
+pub fn recommended_model(pc: &PcCheck) -> &'static str {
+    if fits_model(pc, &catalog::PRECISE) == "recommended" {
+        catalog::PRECISE.id
+    } else {
+        catalog::TRAINED.id
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -108,6 +131,10 @@ mod sys {
 mod tests {
     use super::*;
 
+    fn fits(threads: usize, avx2: Option<bool>, memory_gb: Option<f64>, free_disk_gb: Option<f64>) -> &'static str {
+        grade(&catalog::TRAINED, threads, avx2, memory_gb, free_disk_gb)
+    }
+
     #[test]
     fn grades_the_pc() {
         assert_eq!(fits(16, Some(true), Some(15.3), Some(377.0)), "recommended");
@@ -121,15 +148,26 @@ mod tests {
 
     #[test]
     fn recommends_a_size_for_the_pc() {
-        let pc = |threads, mem: f64| PcCheck {
-            threads,
-            avx2: Some(true),
-            memory_gb: Some(mem),
-            free_disk_gb: Some(100.0),
-            fits: fits(threads, Some(true), Some(mem), Some(100.0)),
+        let pc = |threads, mem: Option<f64>, disk: f64| {
+            let mut c = PcCheck { threads, avx2: Some(true), memory_gb: mem, free_disk_gb: Some(disk), fits: "" };
+            c.fits = fits_model(&c, &catalog::TRAINED);
+            c
         };
-        assert_eq!(recommended_model(&pc(4, 7.8)), "tallycheck-trained");
-        assert_eq!(recommended_model(&pc(16, 31.8)), "tallycheck-trained");
+        let standard = catalog::TRAINED.id;
+        let precise = catalog::PRECISE.id;
+        assert_eq!(recommended_model(&pc(4, Some(7.8), 100.0)), standard);
+        assert_eq!(recommended_model(&pc(8, Some(11.8), 100.0)), standard, "12 GB: precise runs, not smoothly");
+        assert_eq!(recommended_model(&pc(6, Some(15.3), 100.0)), standard, "too few threads for precise");
+        assert_eq!(recommended_model(&pc(16, Some(15.3), 565.0)), precise, "16 threads, 16 GB");
+        assert_eq!(recommended_model(&pc(16, Some(31.8), 7.0)), standard, "too little disk for precise");
+        assert_eq!(recommended_model(&pc(16, None, 100.0)), standard, "memory unknown");
+        assert_eq!(fits_model(&pc(4, Some(7.8), 100.0), &catalog::PRECISE), "below");
+        assert_eq!(fits_model(&pc(8, Some(11.8), 100.0), &catalog::PRECISE), "minimum");
+        assert_eq!(
+            fits_model(&pc(16, None, 100.0), &catalog::PRECISE),
+            "minimum",
+            "unknown memory may still choose it"
+        );
     }
 
     #[test]

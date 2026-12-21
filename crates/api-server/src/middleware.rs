@@ -106,10 +106,57 @@ fn this_pc_names(pc: &str, domain: &str) -> Vec<String> {
     names
 }
 
+/// D95: notes which company the request is for, from its token — the `company` of a sign-in
+/// token, or the company whose books hold a Claude key — so every handler gets that company's
+/// books ([`crate::extract::Books`]). No token, a token from before multiple companies, or an
+/// unknown key: the first company. Whether the person may open it is checked by `CurrentUser`.
+pub async fn company_scope(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+    let bearer = req
+        .headers()
+        .get(AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_whitespace().nth(1))
+        .map(str::to_string);
+    let company = match bearer.as_deref() {
+        Some(t) if auth::api_keys::looks_like_key(t) => {
+            let mut found = None;
+            for c in state.open_companies() {
+                if matches!(auth::api_keys::verify(&c.db, t).await, Ok(Some(_))) {
+                    found = Some(c.id);
+                    break;
+                }
+            }
+            found
+        }
+        Some(t) => state.jwt.verify(t).and_then(|c| c.company),
+        None => None,
+    };
+    // D29 / D95: amounts typed into the request are checked against that company's currency.
+    let rounding = if req.uri().path().starts_with("/api/") {
+        match state.for_company(company.as_deref()) {
+            Ok(books) => {
+                let code: Option<String> =
+                    sqlx::query_scalar(r#"SELECT "value" FROM "settings" WHERE "key" = 'region.currency'"#)
+                        .fetch_optional(books.db.read())
+                        .await
+                        .unwrap_or_default();
+                app_core::money::Rounding::for_currency(code.as_deref().unwrap_or_default())
+            }
+            Err(_) => app_core::money::Rounding::CENTS,
+        }
+    } else {
+        app_core::money::Rounding::CENTS
+    };
+    req.extensions_mut().insert(crate::state::ActiveCompany(company));
+    app_core::money::with_request_rounding(rounding, next.run(req)).await
+}
+
 /// Reference `AuditInterceptor`: every successful POST/PATCH/PUT/DELETE outside `/auth/` is
 /// recorded with the JWT's user, a summarised action, the path without query string, the
 /// response status, and a detail picked from the response body.
 pub async fn audit_log(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    // Recorded in the books of the company the request is for.
+    let Ok(state) = state.for_request(req.extensions()) else { return next.run(req).await };
     let method = req.method().clone();
     let path_and_query = req.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_default();
     let mutating = matches!(method, Method::POST | Method::PATCH | Method::PUT | Method::DELETE);

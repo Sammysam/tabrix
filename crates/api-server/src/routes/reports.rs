@@ -4,12 +4,11 @@
 //! current year / today), an empty value means "no bound", and a malformed value is a 400
 //! (the reference passed it to SQL and crashed with a 500). "Today" is the Sri Lanka date (D5).
 
-use crate::extract::{perm, Authorized};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books};
 use crate::validate::{self, Rule};
 use app_core::time::today_local;
 use app_core::{AppError, AppResult};
-use axum::extract::{Query, State};
+use axum::extract::Query;
 use axum::Json;
 use chrono::{Datelike, NaiveDate};
 use serde_json::{Map, Value};
@@ -45,11 +44,7 @@ async fn fiscal_year_start(db: &database::Db) -> AppResult<String> {
     Ok(NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(t).to_string())
 }
 
-pub async fn profit_loss(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Reports>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn profit_loss(Books(s): Books, _a: Authorized<perm::Reports>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let q = validate::query_map(p);
     let from = raw_date(&q, "dateFrom")?;
     let to = raw_date(&q, "dateTo")?;
@@ -62,11 +57,7 @@ pub async fn profit_loss(
     Ok(Json(reports::profit_and_loss(&mut c, &from, &to).await?.to_json()))
 }
 
-pub async fn balance_sheet(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Reports>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn balance_sheet(Books(s): Books, _a: Authorized<perm::Reports>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let q = validate::query_map(p);
     let as_of = raw_date(&q, "asOf")?.unwrap_or_else(|| today().to_string());
     let mut c = s.db.read().acquire().await?;
@@ -81,21 +72,13 @@ fn aging_day(q: &Map<String, Value>) -> Result<NaiveDate, AppError> {
     }
 }
 
-pub async fn ar_aging(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Reports>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn ar_aging(Books(s): Books, _a: Authorized<perm::Reports>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let day = aging_day(&validate::query_map(p))?;
     let mut c = s.db.read().acquire().await?;
     Ok(Json(reports::ar_aging(&mut c, day).await?))
 }
 
-pub async fn ap_aging(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Reports>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn ap_aging(Books(s): Books, _a: Authorized<perm::Reports>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let day = aging_day(&validate::query_map(p))?;
     let mut c = s.db.read().acquire().await?;
     Ok(Json(reports::ap_aging(&mut c, day).await?))
@@ -103,11 +86,7 @@ pub async fn ap_aging(
 
 /// D24: `GET /api/reports/cash-flow?dateFrom&dateTo&cashAccounts=id,id` — dates as for profit
 /// and loss; `cashAccounts` defaults to the 10xx asset accounts.
-pub async fn cash_flow(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Reports>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn cash_flow(Books(s): Books, _a: Authorized<perm::Reports>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let q = validate::query_map(p);
     let from = raw_date(&q, "dateFrom")?;
     let to = raw_date(&q, "dateTo")?;
@@ -131,11 +110,7 @@ pub async fn cash_flow(
 
 /// D26: `GET /api/reports/tax?dateFrom&dateTo` — output and input tax per tax code; dates as
 /// for profit and loss (default: the financial year to date).
-pub async fn tax_return(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Reports>,
-    Query(p): Pairs,
-) -> AppResult<Json<Value>> {
+pub async fn tax_return(Books(s): Books, _a: Authorized<perm::Reports>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let q = validate::query_map(p);
     let from = match raw_date(&q, "dateFrom")? {
         Some(f) => f,
@@ -144,4 +119,66 @@ pub async fn tax_return(
     let to = raw_date(&q, "dateTo")?.unwrap_or_else(|| today().to_string());
     let mut c = s.db.read().acquire().await?;
     Ok(Json(reports::tax_return::tax_return(&mut c, &from, &to).await?))
+}
+
+/// Sales by customer (the dashboard's top customers chart): POSTED / PAID invoices dated in the
+/// period, at their home-currency totals (tax included, as booked), biggest first. `limit`
+/// (1–50, default 5) customers by name; the rest are summed as `otherTotal`. Dates as for P&L.
+pub async fn sales_by_customer(
+    Books(s): Books,
+    _a: Authorized<perm::Reports>,
+    Query(p): Pairs,
+) -> AppResult<Json<Value>> {
+    use app_core::money::Money;
+    use sqlx::Row;
+    let q = validate::query_map(p);
+    let from = match raw_date(&q, "dateFrom")? {
+        Some(f) => f,
+        None => fiscal_year_start(&s.db).await?,
+    };
+    let to = raw_date(&q, "dateTo")?.unwrap_or_else(|| today().to_string());
+    let limit = match q.get("limit").and_then(Value::as_str) {
+        None => 5,
+        Some(l) => l
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=50).contains(n))
+            .ok_or_else(|| AppError::validation(vec!["limit must be a whole number from 1 to 50".into()]))?,
+    };
+    // An empty bound means "no bound", as on the other reports.
+    let (lo, hi) = (
+        if from.is_empty() { "0000-01-01".to_string() } else { from.clone() },
+        if to.is_empty() { "9999-12-31".to_string() } else { to.clone() },
+    );
+    let rows = sqlx::query(
+        r#"SELECT COALESCE(NULLIF(c."name", ''), NULLIF(i."billToName", ''), '(no name)') AS "name",
+                  i."customerId" AS "customerId", COUNT(*) AS "n", SUM(i."baseTotal") AS "total"
+           FROM "invoices" i LEFT JOIN "customers" c ON c."id" = i."customerId"
+           WHERE i."status" IN ('POSTED','PAID') AND i."date" BETWEEN ?1 AND ?2
+           GROUP BY 1, 2 ORDER BY 4 DESC, 1"#,
+    )
+    .bind(&lo)
+    .bind(&hi)
+    .fetch_all(s.db.read())
+    .await?;
+    let mut customers = Vec::new();
+    let (mut total, mut other) = (Money::ZERO, Money::ZERO);
+    for (i, r) in rows.iter().enumerate() {
+        let (name, id, n, cents): (String, Option<String>, i64, i64) =
+            (r.try_get("name")?, r.try_get("customerId")?, r.try_get("n")?, r.try_get("total")?);
+        let m = Money::from_cents(cents);
+        total = total.checked_add(m).ok_or_else(|| AppError::bad_request("Amount is too large"))?;
+        if i < limit {
+            customers.push(
+                serde_json::json!({ "name": name, "customerId": id, "invoices": n, "total": m.to_json_number() }),
+            );
+        } else {
+            other = other.checked_add(m).ok_or_else(|| AppError::bad_request("Amount is too large"))?;
+        }
+    }
+    Ok(Json(serde_json::json!({
+        "dateFrom": from, "dateTo": to, "customers": customers,
+        "otherTotal": other.to_json_number(), "otherCount": rows.len().saturating_sub(limit),
+        "total": total.to_json_number(),
+    })))
 }

@@ -2,11 +2,10 @@
 //! invoice, bill and expense forms need it); changing it needs the `accounts` permission.
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized, CurrentUser};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books, CurrentUser};
 use crate::validate::{self, AccountDto};
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::Json;
 use ledger::accounts::{self, CreateAccount, UpdateAccount};
@@ -19,12 +18,12 @@ fn account_type(s: Option<&str>) -> AppResult<Option<AccountType>> {
     }
 }
 
-pub async fn list(State(state): State<AppState>, _user: CurrentUser) -> AppResult<Json<Vec<Account>>> {
+pub async fn list(Books(state): Books, _user: CurrentUser) -> AppResult<Json<Vec<Account>>> {
     Ok(Json(accounts::find_all(&state.db).await?))
 }
 
 pub async fn create(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Accounts>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Account>)> {
@@ -50,11 +49,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(account)))
 }
 
-pub async fn find_one(
-    State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(id): Path<String>,
-) -> AppResult<Json<Account>> {
+pub async fn find_one(Books(state): Books, _user: CurrentUser, Path(id): Path<String>) -> AppResult<Json<Account>> {
     let mut conn = state.db.read().acquire().await?;
     Ok(Json(accounts::find_one(&mut conn, &id).await?))
 }
@@ -62,7 +57,7 @@ pub async fn find_one(
 /// `null` for code, name or type is ignored (the reference crashed on the NOT NULL column);
 /// `null` for subtype, description or parentId clears the field, as in the reference.
 pub async fn update(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Accounts>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -93,7 +88,7 @@ pub async fn update(
 }
 
 pub async fn remove(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Accounts>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -101,7 +96,7 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn seed(State(state): State<AppState>, _auth: Authorized<perm::Accounts>) -> AppResult<StatusCode> {
+pub async fn seed(Books(state): Books, _auth: Authorized<perm::Accounts>) -> AppResult<StatusCode> {
     accounts::seed(&state.db).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -110,7 +105,7 @@ pub async fn seed(State(state): State<AppState>, _auth: Authorized<perm::Account
 /// Body: `{ "date": "YYYY-MM-DD", "exchangeRate": 302.5 }`. Answers the posted entry, or 204 when the
 /// home value already matches.
 pub async fn revalue(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::LedgerPost>,
     Path(id): Path<String>,
     body: JsonBody,

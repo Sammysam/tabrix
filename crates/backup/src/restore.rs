@@ -170,10 +170,15 @@ async fn check_database(path: &Path) -> BackupResult<()> {
     Ok(())
 }
 
-/// Verifies `path` and unpacks it into `<data_dir>/restore-staging`, ready to be swapped in at
-/// the next start. Nothing live is touched.
-pub async fn stage_restore(path: &Path, key: &BackupKey, data_dir: &Path) -> BackupResult<Manifest> {
-    let staging = data_dir.join(STAGING_DIR);
+/// Verifies `path` and unpacks it into `<company home>/restore-staging`, ready to be swapped in
+/// at the next start. Nothing live is touched.
+///
+/// The file-encryption key is the installation's, shared by every company (D95). When this PC
+/// has one and the backup's differs (a backup from another PC), the backup's files are
+/// re-encrypted with this PC's key in the staging folder and the key itself is left alone, so the
+/// other companies' files keep opening. Only a PC without a key yet takes the backup's.
+pub async fn stage_restore(path: &Path, key: &BackupKey, company: &crate::Company) -> BackupResult<Manifest> {
+    let staging = company.home.join(STAGING_DIR);
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
     let result = async {
@@ -192,13 +197,31 @@ pub async fn stage_restore(path: &Path, key: &BackupKey, data_dir: &Path) -> Bac
         check_database(&db).await?;
         fs::rename(&db, staging.join("accounting.db"))?;
         let _ = fs::remove_dir(staging.join("database"));
-        if let Some(k) = storage_key {
-            // Sealed for the live secrets folder it is moved into (macOS Keychain key, D53).
-            app_core::secrets::store_for(
-                &staging.join("secrets").join(app_core::secrets::STORAGE_KEY_FILE),
-                &k,
-                &data_dir.join("secrets"),
-            )?;
+        if let Some(theirs) = storage_key {
+            let live_path = company.storage_key_dir.join(app_core::secrets::STORAGE_KEY_FILE);
+            match app_core::secrets::load(&live_path).map_err(|e| BackupError::Refused(e.to_string()))? {
+                Some(ours) if ours == theirs => {}
+                Some(ours) => {
+                    let files = staging.join("files");
+                    let n = tokio::task::spawn_blocking(move || reencrypt(&files, &theirs, &ours))
+                        .await
+                        .map_err(|e| BackupError::Refused(format!("restore task failed: {e}")))??;
+                    tracing::info!(files = n, "files of a backup from another PC re-encrypted with this PC's key");
+                }
+                None if company.storage_key_dir == company.secrets() => {
+                    // Sealed for the live secrets folder it is moved into (macOS Keychain key, D53).
+                    app_core::secrets::store_for(
+                        &staging.join("secrets").join(app_core::secrets::STORAGE_KEY_FILE),
+                        &theirs,
+                        &company.storage_key_dir,
+                    )?;
+                }
+                None => {
+                    return Err(BackupError::Refused(
+                        "this PC has no file-encryption key yet; start Tabrix once first".into(),
+                    ))
+                }
+            }
         }
         let manifest_json = serde_json::to_vec_pretty(&manifest).map_err(|e| BackupError::Verify(e.to_string()))?;
         fs::write(staging.join("manifest.json"), manifest_json)?;
@@ -210,6 +233,46 @@ pub async fn stage_restore(path: &Path, key: &BackupKey, data_dir: &Path) -> Bac
         let _ = fs::remove_dir_all(&staging);
     }
     result
+}
+
+/// Re-encrypts every stored file under `dir` from key `from` to key `to` (content-type sidecars
+/// and plain legacy files stay as they are). Returns how many were re-encrypted.
+fn reencrypt(dir: &Path, from: &[u8], to: &[u8]) -> BackupResult<usize> {
+    let bad_key = |e: documents::CryptoError| BackupError::Verify(format!("file-encryption key: {e}"));
+    let (from, to) = (
+        documents::StorageKey::from_bytes(from).map_err(bad_key)?,
+        documents::StorageKey::from_bytes(to).map_err(bad_key)?,
+    );
+    let mut n = 0;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        let entries = match fs::read_dir(&d) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let p = entry.path();
+            if entry.file_type()?.is_dir() {
+                pending.push(p);
+                continue;
+            }
+            if p.extension().is_some_and(|x| x == "meta") {
+                continue;
+            }
+            let raw = fs::read(&p)?;
+            if !documents::is_encrypted(&raw) {
+                continue;
+            }
+            let plain = documents::decrypt(&raw, &from)
+                .map_err(|e| BackupError::Verify(format!("a file in the backup could not be decrypted: {e}")))?;
+            let sealed = documents::encrypt(&plain, &to).map_err(|e| BackupError::Refused(e.to_string()))?;
+            fs::write(&p, sealed)?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Drops a staged restore that has not been applied yet.

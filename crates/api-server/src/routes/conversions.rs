@@ -3,11 +3,10 @@
 //! A preview changes nothing and is not written to the activity log.
 
 use crate::body::JsonBody;
-use crate::extract::{parse_uuid, CurrentUser};
-use crate::state::AppState;
+use crate::extract::{parse_uuid, Books, CurrentUser};
 use app_core::time::today_local;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::Json;
 use ledger::accounts::AccountType;
@@ -119,26 +118,19 @@ fn request(m: &Map<String, Value>) -> AppResult<conversion::Request> {
     })
 }
 
-pub async fn list(
-    State(state): State<AppState>,
-    user: CurrentUser,
-) -> AppResult<Json<Vec<conversion::ConversionRecord>>> {
+pub async fn list(Books(state): Books, user: CurrentUser) -> AppResult<Json<Vec<conversion::ConversionRecord>>> {
     admin(&user)?;
     Ok(Json(conversion::list(&state.db).await?))
 }
 
-pub async fn preview(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: JsonBody,
-) -> AppResult<Json<conversion::Outcome>> {
+pub async fn preview(Books(state): Books, user: CurrentUser, body: JsonBody) -> AppResult<Json<conversion::Outcome>> {
     admin(&user)?;
     let req = request(&body.object())?;
     Ok(Json(conversion::run(&state.db, req, Some(&user.user.id), false).await?))
 }
 
 pub async fn run(
-    State(state): State<AppState>,
+    Books(state): Books,
     user: CurrentUser,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<conversion::Outcome>)> {
@@ -161,7 +153,7 @@ pub async fn run(
 }
 
 pub async fn reverse(
-    State(state): State<AppState>,
+    Books(state): Books,
     user: CurrentUser,
     Path(id): Path<String>,
 ) -> AppResult<(StatusCode, Json<conversion::ConversionRecord>)> {

@@ -72,15 +72,16 @@ pub struct Bill {
 /// A bill's figures in the home currency (D30), as `invoices::booked`.
 pub(crate) async fn booked(conn: &mut SqliteConnection, bill: &Bill) -> AppResult<crate::invoices::Booked> {
     let rate = bill.exchange_rate;
+    let rounding = crate::fx::rounding(conn).await?;
     let mut total = Money::ZERO;
     let mut nets = Vec::with_capacity(bill.lines.len());
     let mut parts = Vec::new();
     for l in &bill.lines {
         let net =
             if bill.prices_include_tax { l.amount.checked_sub(l.tax_amount).ok_or_else(overflow)? } else { l.amount };
-        let mut net = crate::fx::to_base(net, rate)?;
+        let mut net = crate::fx::to_base(net, rate, rounding)?;
         for p in &l.taxes {
-            let part = crate::tax::TaxPart { amount: crate::fx::to_base(p.amount, rate)?, ..p.clone() };
+            let part = crate::tax::TaxPart { amount: crate::fx::to_base(p.amount, rate, rounding)?, ..p.clone() };
             if part.recoverable {
                 parts.push(part);
             } else {
@@ -322,10 +323,11 @@ pub async fn create_in(tx: &mut Tx, mut dto: CreateBill) -> AppResult<Bill> {
     let now = now_iso();
     let (currency, rate) = crate::fx::resolve(tx, dto.currency.as_deref(), dto.exchange_rate).await?;
     crate::fx::remember_rate(tx, &currency, rate).await?;
+    let rounding = crate::fx::rounding(tx).await?;
     let (mut total, mut tax_total) = (Money::ZERO, Money::ZERO);
     let mut amounts = Vec::with_capacity(dto.lines.len());
     for l in &dto.lines {
-        let amount = Money::line_amount(l.quantity, l.unit_price).ok_or_else(overflow)?;
+        let amount = Money::line_amount(l.quantity, l.unit_price, rounding).ok_or_else(overflow)?;
         let (parts, tax) = match &l.tax_code_id {
             Some(code) => crate::tax::line_tax(tx, code, amount, dto.prices_include_tax).await?,
             None => (Vec::new(), Money::ZERO),

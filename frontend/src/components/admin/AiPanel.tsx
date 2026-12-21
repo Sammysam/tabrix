@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import api, { errMsg } from '../../api/client';
 import ConfirmDialog from '../ConfirmDialog';
 import { formatSize, type AssistantStatus } from '../../lib/assistant';
+import ModelChoice from '../desktop/ModelChoice';
 import { toast } from '../../lib/toast';
 
-/** D86: Settings → AI. Downloads or removes the assistant's model. */
+/** D86: Settings → AI. Downloads or removes the assistant's model; D94: chooses between the two models. */
 export default function AiPanel() {
   const [status, setStatus] = useState<AssistantStatus | null>(null);
   const [error, setError] = useState('');
@@ -63,18 +64,54 @@ export default function AiPanel() {
             {on ? 'On' : 'Off'}
           </label>
         </div>
-        <table className="text-xs mt-4 border border-gray-200 rounded w-full">
+      </section>
+
+      <section className="card">
+        <h3 className="text-sm font-semibold text-gray-800">AI model</h3>
+        <p className="text-xs text-gray-500 mt-0.5 mb-4">
+          Tabrix's own AI model, trained on Tabrix questions, in two sizes ({status.license} license). It runs on this PC's
+          processor: questions and answers never leave the PC. Only the model itself is downloaded once, from Tabrix's
+          repository on Hugging Face.
+        </p>
+        <div className="mb-4">
+          <ModelChoice status={status} selected={status.modelId} disabled={!status.canManage || working || !!status.download}
+            onSelect={(id) => act(() => api.put('/assistant/model/choose', { id }),
+              `${status.models.find((m) => m.id === id)?.name ?? 'Model'} chosen.`)} />
+        </div>
+        <table className="text-sm mb-4">
           <tbody>
-            <tr className="border-b border-gray-100"><td className="px-3 py-1.5 text-gray-500 w-32">Minimum</td><td className="px-3 py-1.5">{status.specs?.minimum} (works, slower)</td></tr>
-            <tr className="border-b border-gray-100"><td className="px-3 py-1.5 text-gray-500">Recommended</td><td className="px-3 py-1.5">{status.specs?.recommended} (smooth)</td></tr>
-            <tr><td className="px-3 py-1.5 text-gray-500">This PC</td><td className="px-3 py-1.5">
-              {status.pc ? `${status.pc.threads} threads · ${status.pc.memoryGb ?? '?'} GB memory · ${status.pc.freeDiskGb ?? '?'} GB free disk — ` : 'Could not be checked'}
-              {status.pc && <b className={status.pc.fits === 'recommended' ? 'text-green-700' : status.pc.fits === 'minimum' ? 'text-amber-700' : 'text-red-700'}>
-                {status.pc.fits === 'recommended' ? 'meets the recommended specs' : status.pc.fits === 'minimum' ? 'meets the minimum (slower answers)' : 'below the minimum (may be very slow)'}
-              </b>}
-            </td></tr>
+            <tr><td className="pr-6 py-1 text-gray-500">In use</td><td>{status.model}</td></tr>
+            <tr>
+              <td className="pr-6 py-1 text-gray-500">Status</td>
+              <td data-testid="ai-status">
+                {status.download ? `Downloading… ${pct}% (${formatSize(status.download.received)} of ${formatSize(status.download.total)})`
+                  : status.installed ? (status.loaded ? 'Ready (loaded in memory)' : 'Ready') : 'Not downloaded'}
+              </td>
+            </tr>
           </tbody>
         </table>
+
+        {status.download && (
+          <div className="h-2 bg-gray-100 rounded mb-4 overflow-hidden" aria-hidden>
+            <div className="h-full bg-orange-500 transition-all" style={{ width: `${pct}%` }} />
+          </div>
+        )}
+
+        {status.lastError && <p className="text-sm text-red-600 mb-3">{status.lastError}</p>}
+        {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
+
+        {!status.canManage ? (
+          <p className="text-sm text-gray-600">Only an administrator on the main PC can choose, download or remove the model.</p>
+        ) : status.download ? (
+          <button type="button" className="btn btn-secondary" disabled={working}
+            onClick={() => act(() => api.post('/assistant/model/cancel'), 'Download cancelled.')}>Cancel download</button>
+        ) : status.installed ? (
+          <button type="button" className="btn btn-secondary" disabled={working} onClick={() => setConfirmRemove(true)}>Remove {status.model}</button>
+        ) : (
+          <button type="button" className="btn btn-primary" disabled={working || status.enabled === false} data-testid="ai-download"
+            title={status.enabled === false ? 'Turn the assistant on first' : undefined}
+            onClick={() => act(() => api.post('/assistant/model/download'))}>Download {status.model} ({formatSize(status.sizeBytes)})</button>
+        )}
       </section>
 
       {status.canManage && (
@@ -102,49 +139,6 @@ export default function AiPanel() {
       )}
 
       <section className="card">
-        <h3 className="text-sm font-semibold text-gray-800">AI model</h3>
-        <p className="text-xs text-gray-500 mt-0.5 mb-4">
-          Tabrix's own AI model, trained on Tabrix questions. It runs on this PC's processor: questions and
-          answers never leave the PC. Only the model itself is downloaded once, from Tabrix's repository on Hugging Face.
-        </p>
-        <table className="text-sm mb-4">
-          <tbody>
-            <tr><td className="pr-6 py-1 text-gray-500">Model</td><td>{status.model} ({status.license} license)</td></tr>
-            <tr><td className="pr-6 py-1 text-gray-500">Size</td><td>{formatSize(status.sizeBytes)} on disk, about {status.models.find((m) => m.id === status.modelId)?.memoryGb ?? 3.5} GB of memory while answering</td></tr>
-            <tr>
-              <td className="pr-6 py-1 text-gray-500">Status</td>
-              <td data-testid="ai-status">
-                {status.download ? `Downloading… ${pct}% (${formatSize(status.download.received)} of ${formatSize(status.download.total)})`
-                  : status.installed ? (status.loaded ? 'Ready (loaded in memory)' : 'Ready') : 'Not downloaded'}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-
-        {status.download && (
-          <div className="h-2 bg-gray-100 rounded mb-4 overflow-hidden" aria-hidden>
-            <div className="h-full bg-orange-500 transition-all" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-
-        {status.lastError && <p className="text-sm text-red-600 mb-3">{status.lastError}</p>}
-        {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
-
-        {!status.canManage ? (
-          <p className="text-sm text-gray-600">Only an administrator on the main PC can download or remove the model.</p>
-        ) : status.download ? (
-          <button type="button" className="btn btn-secondary" disabled={working}
-            onClick={() => act(() => api.post('/assistant/model/cancel'), 'Download cancelled.')}>Cancel download</button>
-        ) : status.installed ? (
-          <button type="button" className="btn btn-secondary" disabled={working} onClick={() => setConfirmRemove(true)}>Remove the model</button>
-        ) : (
-          <button type="button" className="btn btn-primary" disabled={working || status.enabled === false} data-testid="ai-download"
-            title={status.enabled === false ? 'Turn the assistant on first' : undefined}
-            onClick={() => act(() => api.post('/assistant/model/download'))}>Download the model ({formatSize(status.sizeBytes)})</button>
-        )}
-      </section>
-
-      <section className="card">
         <h3 className="text-sm font-semibold text-gray-800">What it can do now</h3>
         <ul className="text-sm text-gray-700 list-disc pl-5 mt-2 space-y-1">
           <li>Open it with the <b>Ask Tabby</b> button on the toolbar (or Ctrl+K).</li>
@@ -157,7 +151,7 @@ export default function AiPanel() {
       </section>
 
       {confirmRemove && (
-        <ConfirmDialog title="Remove the AI model" confirmLabel="Remove" danger
+        <ConfirmDialog title={`Remove ${status.model}`} confirmLabel="Remove" danger
           onConfirm={() => { setConfirmRemove(false); act(() => api.delete('/assistant/model'), 'AI model removed.'); }}
           onCancel={() => setConfirmRemove(false)}>
           <p>The assistant stops working until the model is downloaded again ({formatSize(status.sizeBytes)}). Your books are not affected.</p>

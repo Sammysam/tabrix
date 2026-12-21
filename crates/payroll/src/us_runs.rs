@@ -885,7 +885,8 @@ async fn year_to_date(
 /// stored, so a partial period can be entered by hand).
 fn work_out(l: &mut Line, run: &Run, reciprocity: &BTreeSet<(String, String)>) -> AppResult<()> {
     if l.pay_type == "HOURLY" {
-        l.regular_pay = Money::line_amount(l.hours, l.hourly_rate).ok_or_else(too_large)?;
+        l.regular_pay =
+            Money::line_amount(l.hours, l.hourly_rate, app_core::money::Rounding::CENTS).ok_or_else(too_large)?;
         // Time and a half: hours (hundredths) × rate (cents) × 1.5, to the cent.
         l.overtime_pay = half_up(i128::from(l.overtime_hours.cents()) * i128::from(l.hourly_rate.cents()) * 3, 200)?;
     } else {

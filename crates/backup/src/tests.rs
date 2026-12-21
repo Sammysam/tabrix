@@ -20,6 +20,10 @@ impl Install {
     fn data(&self) -> &Path {
         self.dir.path()
     }
+
+    fn company(&self) -> crate::Company {
+        crate::Company::installation(self.data())
+    }
 }
 
 async fn install() -> BackupResult<Install> {
@@ -71,7 +75,7 @@ async fn a_backup_restores_on_a_new_pc_with_only_the_password() -> BackupResult<
     let kek = Kek::from_new_password(PASSWORD)?;
     keys::save(&old.data().join("secrets"), &kek)?;
     let dest = tempfile::tempdir()?;
-    let info = create_backup(&old.db, old.data(), dest.path(), &kek).await?;
+    let info = create_backup(&old.db, &old.company(), dest.path(), &kek).await?;
     assert_eq!(info.files, 2, "the document and its content-type sidecar");
     assert!(info.missing_files.is_empty());
     let raw = fs::read(&info.file)?;
@@ -81,10 +85,19 @@ async fn a_backup_restores_on_a_new_pc_with_only_the_password() -> BackupResult<
 
     // A new PC: different DPAPI key store, empty data folder, only the file and the password.
     let new_pc = tempfile::tempdir()?;
-    let wrong =
-        stage_restore(Path::new(&info.file), &BackupKey::Password("not the password".into()), new_pc.path()).await;
+    let wrong = stage_restore(
+        Path::new(&info.file),
+        &BackupKey::Password("not the password".into()),
+        &crate::Company::installation(new_pc.path()),
+    )
+    .await;
     assert!(matches!(wrong, Err(BackupError::Key(keys::KeyError::WrongPassword))));
-    let manifest = stage_restore(Path::new(&info.file), &BackupKey::Password(PASSWORD.into()), new_pc.path()).await?;
+    let manifest = stage_restore(
+        Path::new(&info.file),
+        &BackupKey::Password(PASSWORD.into()),
+        &crate::Company::installation(new_pc.path()),
+    )
+    .await?;
     assert_eq!(manifest.counts.get("employees"), Some(&1));
     assert!(apply_pending_restore(new_pc.path())?.is_some());
     assert!(apply_pending_restore(new_pc.path())?.is_none(), "applies once");
@@ -115,11 +128,11 @@ async fn restore_replaces_live_data_and_keeps_the_old_copy() -> BackupResult<()>
     add_employee_with_document(&i, "CEN-001").await?;
     let kek = Kek::from_new_password(PASSWORD)?;
     let dest = tempfile::tempdir()?;
-    let info = create_backup(&i.db, i.data(), dest.path(), &kek).await?;
+    let info = create_backup(&i.db, &i.company(), dest.path(), &kek).await?;
     add_employee_with_document(&i, "CEN-002").await?;
     assert_eq!(count(&i.db, "employees").await?, 2);
 
-    stage_restore(Path::new(&info.file), &BackupKey::Kek(kek.clone()), i.data()).await?;
+    stage_restore(Path::new(&info.file), &BackupKey::Kek(kek.clone()), &crate::Company::installation(i.data())).await?;
     i.db.close().await;
     let previous = apply_pending_restore(i.data())?.ok_or_else(|| BackupError::Refused("not applied".into()))?;
     let db = Db::open(&i.data().join("accounting.db")).await?;
@@ -134,7 +147,7 @@ async fn damaged_backups_are_refused_and_nothing_is_staged() -> BackupResult<()>
     add_employee_with_document(&i, "CEN-001").await?;
     let kek = Kek::from_new_password(PASSWORD)?;
     let dest = tempfile::tempdir()?;
-    let info = create_backup(&i.db, i.data(), dest.path(), &kek).await?;
+    let info = create_backup(&i.db, &i.company(), dest.path(), &kek).await?;
     let mut bytes = fs::read(&info.file)?;
     let n = bytes.len();
     bytes[n - 40] ^= 0x55;
@@ -145,7 +158,9 @@ async fn damaged_backups_are_refused_and_nothing_is_staged() -> BackupResult<()>
     fs::write(&cut, &bytes[..n / 2])?;
     assert!(verify_backup(&cut, &BackupKey::Kek(kek.clone())).await.is_err());
     let target = tempfile::tempdir()?;
-    assert!(stage_restore(&bad, &BackupKey::Kek(kek.clone()), target.path()).await.is_err());
+    assert!(stage_restore(&bad, &BackupKey::Kek(kek.clone()), &crate::Company::installation(target.path()))
+        .await
+        .is_err());
     assert!(!target.path().join(crate::restore::STAGING_DIR).exists());
     assert!(apply_pending_restore(target.path())?.is_none());
     Ok(())
@@ -158,12 +173,13 @@ async fn interrupted_backups_and_restores_recover() -> BackupResult<()> {
     let kek = Kek::from_new_password(PASSWORD)?;
     let dest = tempfile::tempdir()?;
     fs::write(dest.path().join("cenango-accounting-20260101-000000.qbak.partial"), b"half")?;
-    let info = create_backup(&i.db, i.data(), dest.path(), &kek).await?;
-    assert_eq!(remove_partials(dest.path())?, 0, "the stale partial was removed by the backup run");
+    let info = create_backup(&i.db, &i.company(), dest.path(), &kek).await?;
+    assert_eq!(remove_partials(dest.path(), &i.company())?, 0, "the stale partial was removed by the backup run");
 
     // Simulate a crash half-way through the swap: marker written, database already moved.
     let target = tempfile::tempdir()?;
-    stage_restore(Path::new(&info.file), &BackupKey::Kek(kek.clone()), target.path()).await?;
+    stage_restore(Path::new(&info.file), &BackupKey::Kek(kek.clone()), &crate::Company::installation(target.path()))
+        .await?;
     let staging = target.path().join(crate::restore::STAGING_DIR);
     fs::write(staging.join("APPLYING"), "pre-restore-crash")?;
     fs::rename(staging.join("accounting.db"), target.path().join("accounting.db"))?;
@@ -188,11 +204,11 @@ async fn scheduled_backups_need_a_password_and_keep_the_newest() -> BackupResult
             every_days: 1,
         },
     )?;
-    assert!(matches!(schedule::run_if_due(&i.db, i.data()).await, Some(Err(_))), "no password yet");
+    assert!(matches!(schedule::run_if_due(&i.db, &i.company()).await, Some(Err(_))), "no password yet");
     assert!(schedule::load_status(i.data()).last_error.is_some());
     keys::save(&i.data().join("secrets"), &Kek::from_new_password(PASSWORD)?)?;
-    assert!(matches!(schedule::run_if_due(&i.db, i.data()).await, Some(Ok(_))));
-    assert!(schedule::run_if_due(&i.db, i.data()).await.is_none(), "not due again within a day");
+    assert!(matches!(schedule::run_if_due(&i.db, &i.company()).await, Some(Ok(_))));
+    assert!(schedule::run_if_due(&i.db, &i.company()).await.is_none(), "not due again within a day");
     let dir = dest.path().join(schedule::SCHEDULED_DIR);
     let made: Vec<_> = fs::read_dir(&dir)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
     assert!(made.iter().all(|n| n.starts_with("Tabrix-backup-")), "{made:?}");
@@ -200,9 +216,111 @@ async fn scheduled_backups_need_a_password_and_keep_the_newest() -> BackupResult
     fs::write(dir.join("cenango-accounting-20200101-000000.qbak"), b"old")?;
     fs::write(dir.join("TallyCheck-backup-20200102-000000.qbak"), b"old")?;
     fs::write(dir.join("my-own-copy.qbak"), b"keep me")?;
-    let removed = schedule::prune(&dir, 2)?;
+    let removed = schedule::prune(&dir, 2, &i.company())?;
     assert_eq!(removed.len(), 1);
     assert!(dir.join("my-own-copy.qbak").exists(), "files made by hand are never deleted");
     assert!(!dir.join("cenango-accounting-20200101-000000.qbak").exists(), "oldest goes first");
+    Ok(())
+}
+
+/// D95: two companies backing up into the same folder. Each company's files carry their own
+/// names, each keeps its own number of copies, and neither removes the other's (nor its
+/// half-written file).
+#[tokio::test]
+async fn companies_sharing_a_backup_folder_keep_their_own_copies() -> BackupResult<()> {
+    let first = install().await?;
+    let other_home = tempfile::tempdir()?;
+    let other_db = Db::open(&other_home.path().join("accounting.db")).await?;
+    let other = crate::Company {
+        home: other_home.path().to_path_buf(),
+        storage_key_dir: first.data().join("secrets"),
+        tag: "4a090d90".into(),
+    };
+    let shared = tempfile::tempdir()?;
+    for (home, keep) in [(first.data(), 3), (other.home.as_path(), 1)] {
+        schedule::save_settings(
+            home,
+            &schedule::Settings {
+                enabled: true,
+                folder: Some(shared.path().to_string_lossy().into()),
+                keep,
+                every_days: 1,
+            },
+        )?;
+    }
+    // Each company has its own backup password.
+    keys::save(&first.company().secrets(), &Kek::from_new_password(PASSWORD)?)?;
+    keys::save(&other.secrets(), &Kek::from_new_password("another company 2026")?)?;
+    let dir = shared.path().join(schedule::SCHEDULED_DIR);
+    fs::create_dir_all(&dir)?;
+    // Older copies of both, and a half-written one of the first company.
+    fs::write(dir.join("Tabrix-backup-20200101-000000.qbak"), b"old")?;
+    fs::write(dir.join("Tabrix-4a090d90-backup-20200101-000000.qbak"), b"old")?;
+    fs::write(dir.join("Tabrix-4a090d90-backup-20200102-000000.qbak"), b"old")?;
+    fs::write(dir.join("Tabrix-backup-20200103-000000.qbak.partial"), b"half")?;
+
+    let made =
+        schedule::run_if_due(&other_db, &other).await.ok_or_else(|| BackupError::Refused("not due".into()))??;
+    assert!(Path::new(&made.file)
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("Tabrix-4a090d90-backup-")));
+    let names = || -> std::io::Result<Vec<String>> {
+        let mut v: Vec<String> =
+            fs::read_dir(&dir)?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        v.sort();
+        Ok(v)
+    };
+    let after_other = names()?;
+    assert!(after_other.contains(&"Tabrix-backup-20200101-000000.qbak".to_string()), "the first company's copy stays");
+    assert!(
+        after_other.contains(&"Tabrix-backup-20200103-000000.qbak.partial".to_string()),
+        "and its half-written one"
+    );
+    assert_eq!(after_other.iter().filter(|n| n.starts_with("Tabrix-4a090d90-")).count(), 1, "{after_other:?}");
+
+    schedule::run_if_due(&first.db, &first.company()).await.ok_or_else(|| BackupError::Refused("not due".into()))??;
+    let after_first = names()?;
+    assert_eq!(
+        after_first.iter().filter(|n| n.starts_with("Tabrix-4a090d90-")).count(),
+        1,
+        "the other company's copy stays"
+    );
+    assert_eq!(after_first.iter().filter(|n| n.starts_with("Tabrix-backup-") && n.ends_with(".qbak")).count(), 2);
+    assert!(!after_first.iter().any(|n| n.ends_with(".partial")), "its own half-written file is cleared");
+    // The other company's settings and status are its own.
+    assert!(schedule::load_status(other_home.path()).last_success_at.is_some());
+    assert_eq!(schedule::load_settings(other_home.path()).keep, 1);
+    Ok(())
+}
+
+/// D95: the file-encryption key is shared by every company on a PC, so a backup from another PC
+/// keeps this PC's key: its files are re-encrypted with it, and the key file is not replaced.
+#[tokio::test]
+async fn files_from_another_pc_are_re_encrypted_with_this_pcs_key() -> BackupResult<()> {
+    let old = install().await?;
+    let emp = add_employee_with_document(&old, "CEN-001").await?;
+    let kek = Kek::from_new_password(PASSWORD)?;
+    let dest = tempfile::tempdir()?;
+    let info = create_backup(&old.db, &old.company(), dest.path(), &kek).await?;
+
+    // This PC already has its own key (another company's files use it).
+    let here = install().await?;
+    let key_file = here.data().join("secrets").join(app_core::secrets::STORAGE_KEY_FILE);
+    let ours = app_core::secrets::load(&key_file)?.ok_or_else(|| BackupError::Refused("key".into()))?;
+    let theirs = app_core::secrets::load(&old.data().join("secrets").join(app_core::secrets::STORAGE_KEY_FILE))?;
+    assert_ne!(Some(ours.clone()), theirs, "two PCs, two keys");
+    here.db.close().await;
+    stage_restore(Path::new(&info.file), &BackupKey::Password(PASSWORD.into()), &here.company()).await?;
+    apply_pending_restore(here.data())?.ok_or_else(|| BackupError::Refused("not applied".into()))?;
+    assert_eq!(app_core::secrets::load(&key_file)?, Some(ours.clone()), "this PC's key is kept");
+
+    let db = Db::open(&here.data().join("accounting.db")).await?;
+    let store = FileStore::new(
+        here.data().join("files"),
+        StorageKey::from_bytes(&ours).map_err(|e| BackupError::Refused(e.to_string()))?,
+    );
+    let doc =
+        employees::docs::list(&db, &emp).await?.into_iter().next().ok_or_else(|| BackupError::Refused("doc".into()))?;
+    assert_eq!(store.get(&doc.file_key)?.bytes, b"%PDF-1.4 contract of CEN-001", "opens with this PC's key");
     Ok(())
 }

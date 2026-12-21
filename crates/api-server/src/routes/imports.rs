@@ -5,11 +5,11 @@
 //! are not written to the activity log.
 
 use crate::body::JsonBody;
-use crate::extract::{parse_uuid, perm, Authorized, CurrentUser};
+use crate::extract::{parse_uuid, perm, Authorized, Books, CurrentUser};
 use crate::state::AppState;
 use crate::upload::UploadForm;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
 use operations::imports::{self, DateOrder, Kind};
@@ -97,17 +97,13 @@ fn request(user: &CurrentUser, m: &Map<String, Value>) -> AppResult<imports::Req
 }
 
 /// What an import would do, row by row — nothing is saved.
-pub async fn preview(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: JsonBody,
-) -> AppResult<Json<imports::Outcome>> {
+pub async fn preview(Books(state): Books, user: CurrentUser, body: JsonBody) -> AppResult<Json<imports::Outcome>> {
     let req = request(&user, &body.object())?;
     Ok(Json(imports::run(&state.db, req, Some(&user.user.id), false).await?))
 }
 
 pub async fn run(
-    State(state): State<AppState>,
+    Books(state): Books,
     user: CurrentUser,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<imports::Outcome>)> {
@@ -132,7 +128,7 @@ fn sees_import(user: &CurrentUser, imp: &imports::ImportRecord) -> bool {
         || imp.created_by_id.as_deref() == Some(user.user.id.as_str())
 }
 
-pub async fn list(State(state): State<AppState>, user: CurrentUser) -> AppResult<Json<Vec<imports::ImportRecord>>> {
+pub async fn list(Books(state): Books, user: CurrentUser) -> AppResult<Json<Vec<imports::ImportRecord>>> {
     may_import(&user)?;
     let mut all = imports::list(&state.db).await?;
     all.retain(|imp| sees_import(&user, imp));
@@ -141,7 +137,7 @@ pub async fn list(State(state): State<AppState>, user: CurrentUser) -> AppResult
 
 /// Undoes an import (DELETE): what it created is removed if nothing has used it yet.
 pub async fn undo(
-    State(state): State<AppState>,
+    Books(state): Books,
     user: CurrentUser,
     Path(id): Path<String>,
 ) -> AppResult<Json<imports::ImportRecord>> {
@@ -161,7 +157,7 @@ pub async fn undo(
 }
 
 pub async fn layouts(
-    State(state): State<AppState>,
+    Books(state): Books,
     user: CurrentUser,
     Query(q): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Vec<imports::Layout>>> {
@@ -169,11 +165,7 @@ pub async fn layouts(
     Ok(Json(imports::layouts(&state.db, q.get("kind").map(String::as_str).filter(|k| !k.is_empty())).await?))
 }
 
-pub async fn layout_save(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: JsonBody,
-) -> AppResult<Json<imports::Layout>> {
+pub async fn layout_save(Books(state): Books, user: CurrentUser, body: JsonBody) -> AppResult<Json<imports::Layout>> {
     may_import(&user)?;
     let m = body.object();
     let kind = text(&m, "kind")
@@ -188,7 +180,7 @@ pub async fn layout_save(
     Ok(Json(imports::save_layout(&state.db, &kind, &name, layout).await?))
 }
 
-pub async fn layout_remove(State(state): State<AppState>, user: CurrentUser, Path(id): Path<String>) -> AppResult<()> {
+pub async fn layout_remove(Books(state): Books, user: CurrentUser, Path(id): Path<String>) -> AppResult<()> {
     may_import(&user)?;
     parse_uuid(&id)?;
     imports::delete_layout(&state.db, &id).await
@@ -197,7 +189,7 @@ pub async fn layout_remove(State(state): State<AppState>, user: CurrentUser, Pat
 // ─── Bank transactions ──────────────────────────────────────────────────────
 
 pub async fn bank_list(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Banking>,
     Query(q): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Value>> {
@@ -213,12 +205,12 @@ pub async fn bank_list(
     Ok(Json(bank_lines::list(&state.db, account, status, &invoice_scope(auth.user())).await?))
 }
 
-pub async fn bank_accounts(State(state): State<AppState>, _auth: Authorized<perm::Banking>) -> AppResult<Json<Value>> {
+pub async fn bank_accounts(Books(state): Books, _auth: Authorized<perm::Banking>) -> AppResult<Json<Value>> {
     Ok(Json(bank_lines::accounts(&state.db).await?))
 }
 
 pub async fn bank_documents(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Banking>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -227,7 +219,7 @@ pub async fn bank_documents(
 }
 
 pub async fn bank_match(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::Banking>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -241,7 +233,7 @@ pub async fn bank_match(
 }
 
 pub async fn bank_pay(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Banking>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -263,7 +255,7 @@ pub async fn bank_pay(
 }
 
 pub async fn bank_expense(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Banking>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -284,7 +276,7 @@ pub async fn bank_expense(
 
 /// D39: the line is a transfer to / from another of the company's accounts.
 pub async fn bank_transfer(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Banking>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -305,7 +297,7 @@ async fn change(state: AppState, id: String, action: &str) -> AppResult<Json<Val
 }
 
 pub async fn bank_ignore(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -313,7 +305,7 @@ pub async fn bank_ignore(
 }
 
 pub async fn bank_restore(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -321,7 +313,7 @@ pub async fn bank_restore(
 }
 
 pub async fn bank_unmatch(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Banking>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {

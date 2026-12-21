@@ -3,15 +3,13 @@
 //! `integration.*` keys are left out for callers without those permissions.
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized, CurrentUser};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books, CurrentUser};
 use crate::validate;
 use app_core::AppResult;
-use axum::extract::State;
 use axum::Json;
 use database::settings::{self, SettingsMap};
 
-pub async fn find_all(State(state): State<AppState>, user: CurrentUser) -> AppResult<Json<SettingsMap>> {
+pub async fn find_all(Books(state): Books, user: CurrentUser) -> AppResult<Json<SettingsMap>> {
     Ok(Json(visible_to(&user, settings::find_all(&state.db).await?)))
 }
 
@@ -29,7 +27,7 @@ fn visible_to(user: &CurrentUser, mut map: SettingsMap) -> SettingsMap {
 /// Values are trimmed before saving, as `String(value).trim()` in the reference. A `null`
 /// value is ignored (the reference would have stored the text "null").
 pub async fn update(
-    State(state): State<AppState>,
+    Books(state): Books,
     auth: Authorized<perm::Settings>,
     body: JsonBody,
 ) -> AppResult<Json<SettingsMap>> {
@@ -39,9 +37,14 @@ pub async fn update(
         settings::upsert(&mut tx, key, value.trim()).await?;
     }
     tx.commit().await?;
-    // D29: a currency without decimals rounds every amount to whole units from now on.
-    if let Some((_, code)) = entries.iter().find(|(k, _)| k == "region.currency") {
-        app_core::money::set_currency(code);
+    // D29 / D95: a currency without decimals rounds this company's amounts to whole units
+    // from now on; the books read their currency whenever they work an amount out.
+    // D95: the company list shows the name the company gave itself.
+    if let Some((_, name)) = entries.iter().find(|(k, _)| k == "company.name") {
+        let name = name.trim();
+        if !name.is_empty() && !state.company_id.is_empty() {
+            auth::directory::rename_company(&state.directory, &state.company_id, name).await?;
+        }
     }
     Ok(Json(visible_to(&auth.current, settings::find_all(&state.db).await?)))
 }

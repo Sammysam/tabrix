@@ -5,11 +5,10 @@
 //! needs `ledger`.
 
 use crate::body::JsonBody;
-use crate::extract::{parse_uuid, perm, Authorized, CurrentUser};
-use crate::state::AppState;
+use crate::extract::{parse_uuid, perm, Authorized, Books, CurrentUser};
 use app_core::money::Money;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::Json;
 use operations::stock::{self, Adjustment, ItemFields};
@@ -85,26 +84,18 @@ fn fields(m: &Map<String, Value>) -> AppResult<ItemFields> {
     })
 }
 
-pub async fn list(State(state): State<AppState>, _user: CurrentUser) -> AppResult<Json<Value>> {
+pub async fn list(Books(state): Books, _user: CurrentUser) -> AppResult<Json<Value>> {
     let items = stock::find_all(&state.db).await?;
     Ok(Json(Value::Array(items.iter().map(stock::Item::to_json).collect())))
 }
 
-pub async fn get(
-    State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(item): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn get(Books(state): Books, _user: CurrentUser, Path(item): Path<String>) -> AppResult<Json<Value>> {
     parse_uuid(&item)?;
     let mut conn = state.db.read().acquire().await?;
     Ok(Json(stock::find_one(&mut conn, &item).await?.to_json()))
 }
 
-pub async fn create(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: JsonBody,
-) -> AppResult<(StatusCode, Json<Value>)> {
+pub async fn create(Books(state): Books, user: CurrentUser, body: JsonBody) -> AppResult<(StatusCode, Json<Value>)> {
     may_edit(&user)?;
     let f = fields(&body.object())?;
     if f.name.as_deref().is_none_or(str::is_empty) {
@@ -114,7 +105,7 @@ pub async fn create(
 }
 
 pub async fn update(
-    State(state): State<AppState>,
+    Books(state): Books,
     user: CurrentUser,
     Path(item): Path<String>,
     body: JsonBody,
@@ -125,23 +116,19 @@ pub async fn update(
     Ok(Json(stock::update(&state.db, &item, f).await?.to_json()))
 }
 
-pub async fn remove(State(state): State<AppState>, user: CurrentUser, Path(item): Path<String>) -> AppResult<()> {
+pub async fn remove(Books(state): Books, user: CurrentUser, Path(item): Path<String>) -> AppResult<()> {
     may_edit(&user)?;
     parse_uuid(&item)?;
     stock::remove(&state.db, &item).await
 }
 
-pub async fn moves(
-    State(state): State<AppState>,
-    _user: CurrentUser,
-    Path(item): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn moves(Books(state): Books, _user: CurrentUser, Path(item): Path<String>) -> AppResult<Json<Value>> {
     parse_uuid(&item)?;
     Ok(Json(stock::moves(&state.db, &item).await?))
 }
 
 pub async fn adjust(
-    State(state): State<AppState>,
+    Books(state): Books,
     _auth: Authorized<perm::LedgerPost>,
     Path(item): Path<String>,
     body: JsonBody,

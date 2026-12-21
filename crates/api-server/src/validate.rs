@@ -87,7 +87,8 @@ impl Rule {
             Rule::ArrayUnique => v.as_array().is_some_and(|a| a.iter().enumerate().all(|(i, x)| !a[..i].contains(x))),
             Rule::IsEnum(values) => v.as_str().is_some_and(|s| values.contains(&s)),
             Rule::IsDateFormat => v.as_str().is_some_and(app_core::time::is_date_format),
-            Rule::IsMoneyNumber => app_core::money::Money::from_json(v).is_some_and(|m| m.fits_currency()),
+            Rule::IsMoneyNumber => app_core::money::Money::from_json(v)
+                .is_some_and(|m| m.fits_currency(app_core::money::request_rounding())),
             Rule::IsQuantity => app_core::money::Money::from_json(v).is_some(),
             Rule::MinZero => v.as_number().is_some_and(|n| n.as_f64().is_some_and(|x| x >= 0.0)),
             Rule::MinNum(min, _) => v.as_number().is_some_and(|n| n.as_f64().is_some_and(|x| x >= *min)),
@@ -141,7 +142,7 @@ impl Rule {
             Rule::ArrayUnique => format!("All {prop}'s elements must be unique"),
             Rule::IsEnum(values) => format!("{prop} must be one of the following values: {}", values.join(", ")),
             Rule::IsDateFormat => format!("{prop} must be a valid date in YYYY-MM-DD format"),
-            Rule::IsMoneyNumber if app_core::money::whole_units() => {
+            Rule::IsMoneyNumber if app_core::money::request_whole_units() => {
                 format!("{prop} must be a whole amount — the company's currency has no decimal places")
             }
             Rule::IsMoneyNumber | Rule::IsQuantity => {

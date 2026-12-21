@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, Download, ShieldCheck, Sparkles, TriangleAlert, WifiOff } from 'lucide-react';
+import { CheckCircle2, Download, ShieldCheck, Sparkles, WifiOff } from 'lucide-react';
 import Dialog from './Dialog';
 import api, { errMsg } from '../../api/client';
 import { formatSize, type AssistantStatus } from '../../lib/assistant';
+import ModelChoice from './ModelChoice';
 
 /**
  * D86: introduces the assistant and installs its model, with the person's consent.
  * `intro` is shown once after installing (first sign-in of an Administrator); `install` when
  * Ask AI is clicked before the model is there. Nothing is downloaded until they agree.
+ * D94: the person chooses one of the two models; the one recommended for this PC is preselected.
  */
 export default function AiSetupDialog({
   mode,
@@ -27,6 +29,13 @@ export default function AiSetupDialog({
   const [status, setStatus] = useState(initial);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // A model already on the PC, else the one recommended for it, else the first this PC can run.
+  const [selected, setSelected] = useState(() => {
+    const ok = initial.models.filter((m) => m.fits !== 'below');
+    return (initial.models.find((m) => m.installed && m.id === initial.modelId)
+      ?? ok.find((m) => m.id === initial.recommendedModel) ?? ok[0] ?? initial.models[0])?.id ?? initial.modelId;
+  });
+  const choice = status.models.find((m) => m.id === selected);
 
   const reload = useCallback(async () => {
     const { data } = await api.get<AssistantStatus>('/assistant');
@@ -47,7 +56,8 @@ export default function AiSetupDialog({
     setError('');
     try {
       await api.put('/assistant/preference', { enabled: true });
-      if (!status.installed) await api.post('/assistant/model/download');
+      if (selected !== status.modelId) await api.put('/assistant/model/choose', { id: selected });
+      if (!choice?.installed) await api.post('/assistant/model/download');
       await reload();
     } catch (err) {
       setError(errMsg(err, 'Could not start the download'));
@@ -70,17 +80,6 @@ export default function AiSetupDialog({
 
   const pct = status.download ? Math.floor((status.download.received / status.download.total) * 100) : 0;
   const ready = status.installed && !status.download && status.enabled !== false;
-  const pc = status.pc;
-  const fit = pc?.fits ?? 'minimum';
-  const yourPc = pc
-    ? [
-        `${pc.threads} processor threads`,
-        pc.memoryGb != null ? `${pc.memoryGb} GB memory` : null,
-        pc.freeDiskGb != null ? `${pc.freeDiskGb} GB free disk` : null,
-        pc.avx2 === false ? 'no AVX2' : null,
-      ].filter(Boolean).join(' · ')
-    : 'Could not be checked';
-
   const buttons = ready ? (
     <>
       <button type="button" className="btn btn-primary" onClick={onReady} data-testid="ai-setup-start">Open Ask Tabby</button>
@@ -99,7 +98,7 @@ export default function AiSetupDialog({
     <>
       <button type="button" className="btn btn-primary" disabled={busy} onClick={turnOnAndInstall} data-testid="ai-setup-install">
         <Download size={14} className="inline -mt-0.5 mr-1" />
-        {status.installed ? 'Turn on' : `Turn on and download (${formatSize(status.sizeBytes)})`}
+        {choice?.installed ? 'Turn on' : `Turn on and download (${formatSize(choice?.sizeBytes ?? status.sizeBytes)})`}
       </button>
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>{mode === 'intro' ? 'Later' : 'Cancel'}</button>
       <button type="button" className="btn btn-secondary" disabled={busy} onClick={turnOff} data-testid="ai-setup-no">No, don't use AI</button>
@@ -128,30 +127,16 @@ export default function AiSetupDialog({
 
         <div className="grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <p className="flex gap-2 text-xs text-gray-600"><WifiOff size={15} className="shrink-0 text-gray-500" /> Runs on this PC, offline. Your questions and books never leave the computer.</p>
-          <p className="flex gap-2 text-xs text-gray-600"><ShieldCheck size={15} className="shrink-0 text-gray-500" /> Internet is needed only once, to download the AI model ({status.model}, {formatSize(status.sizeBytes)}).</p>
+          <p className="flex gap-2 text-xs text-gray-600"><ShieldCheck size={15} className="shrink-0 text-gray-500" /> Internet is needed only once, to download the AI model you choose below.</p>
         </div>
 
-        <table className="w-full text-xs border border-gray-200 rounded">
-          <tbody>
-            <tr className="border-b border-gray-100">
-              <td className="px-3 py-2 font-medium text-gray-600 w-32">Minimum</td>
-              <td className="px-3 py-2">{status.specs?.minimum} <span className="text-gray-500">(works, answers are slower)</span></td>
-            </tr>
-            <tr className="border-b border-gray-100">
-              <td className="px-3 py-2 font-medium text-gray-600">Recommended</td>
-              <td className="px-3 py-2">{status.specs?.recommended} <span className="text-gray-500">(smooth)</span></td>
-            </tr>
-            <tr>
-              <td className="px-3 py-2 font-medium text-gray-600"><Cpu size={13} className="inline -mt-0.5 mr-1" />This PC</td>
-              <td className="px-3 py-2" data-testid="ai-setup-pc">
-                {yourPc}
-                <span className={`ml-2 inline-flex items-center gap-1 font-medium ${fit === 'recommended' ? 'text-green-700' : fit === 'minimum' ? 'text-amber-700' : 'text-red-700'}`}>
-                  {fit === 'recommended' ? <><CheckCircle2 size={13} /> Recommended</> : fit === 'minimum' ? <><TriangleAlert size={13} /> Minimum: answers will be slower</> : <><TriangleAlert size={13} /> Below the minimum: the AI may be very slow</>}
-                </span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        {!ready && (
+          <div>
+            <p className="font-medium text-gray-900 mb-2">Choose the AI model</p>
+            <ModelChoice status={status} selected={status.download ? status.modelId : selected} onSelect={setSelected}
+              disabled={busy || !!status.download || !status.canManage} />
+          </div>
+        )}
 
         {status.download && (
           <div>

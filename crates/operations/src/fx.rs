@@ -4,7 +4,7 @@
 //! cent, or to a whole unit for a home currency without decimals (D29).
 
 use crate::overflow;
-use app_core::money::{rounding_step, Money};
+use app_core::money::{Money, Rounding};
 use app_core::{AppError, AppResult};
 use database::Tx;
 use ledger::accounts::{self, AccountType};
@@ -16,16 +16,24 @@ pub const RATE_ONE: i64 = 100_000_000;
 const EXCHANGE_CODE: &str = "7900";
 const EXCHANGE_NAME: &str = "Foreign Exchange Gain/Loss";
 
-/// `amount` (document currency) in the home currency at `rate`.
-pub fn to_base(amount: Money, rate: i64) -> AppResult<Money> {
+/// `amount` (document currency) in the home currency at `rate`, rounded as the company's
+/// amounts are (`rounding`, from [`rounding`]).
+pub fn to_base(amount: Money, rate: i64, rounding: Rounding) -> AppResult<Money> {
     if rate == RATE_ONE {
         return Ok(amount);
     }
+    let step = i128::from(rounding.step());
     let n = i128::from(amount.cents()) * i128::from(rate);
-    let d = i128::from(RATE_ONE) * i128::from(rounding_step());
+    let d = i128::from(RATE_ONE) * step;
     let (q, r) = (n / d, n % d);
     let units = if 2 * r.abs() >= d { q + n.signum() } else { q };
-    i64::try_from(units * i128::from(rounding_step())).map(Money::from_cents).map_err(|_| overflow())
+    i64::try_from(units * step).map(Money::from_cents).map_err(|_| overflow())
+}
+
+/// D29 / D95: how these books round amounts — to a whole unit when their home currency has no
+/// decimals. Read inside the caller's transaction, so it is always this company's.
+pub async fn rounding(conn: &mut SqliteConnection) -> AppResult<Rounding> {
+    Ok(Rounding::for_currency(&home_currency(conn).await?))
 }
 
 /// The company's home currency code (empty until the company is set up).
@@ -130,7 +138,7 @@ pub async fn revalue(
     .await?;
     // Both in the debit direction: what the books hold, and what the foreign balance is worth.
     let held = Money::from_cents(debit).checked_sub(Money::from_cents(credit)).ok_or_else(overflow)?;
-    let worth = to_base(Money::from_cents(foreign), rate)?;
+    let worth = to_base(Money::from_cents(foreign), rate, rounding(&mut tx).await?)?;
     let change = worth.checked_sub(held).ok_or_else(overflow)?;
     if change == Money::ZERO {
         return Ok(None);
@@ -182,9 +190,9 @@ mod tests {
     #[test]
     fn conversions_round_half_up_and_rates_print_plainly() -> AppResult<()> {
         // 100.00 at 300.12 = 30,012.00; 0.05 at 0.5 = 0.025 → 0.03; 1.00 at 1 stays 1.00.
-        assert_eq!(to_base(m("100"), 30_012_000_000)?, m("30012"));
-        assert_eq!(to_base(m("0.05"), 50_000_000)?, m("0.03"));
-        assert_eq!(to_base(m("1"), RATE_ONE)?, m("1"));
+        assert_eq!(to_base(m("100"), 30_012_000_000, Rounding::CENTS)?, m("30012"));
+        assert_eq!(to_base(m("0.05"), 50_000_000, Rounding::CENTS)?, m("0.03"));
+        assert_eq!(to_base(m("1"), RATE_ONE, Rounding::CENTS)?, m("1"));
         assert_eq!(rate_text(30_012_345_678), "300.12345678");
         assert_eq!(rate_text(RATE_ONE), "1");
         assert_eq!(rate_text(670_000), "0.0067");

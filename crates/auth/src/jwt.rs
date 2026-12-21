@@ -27,6 +27,10 @@ pub struct Claims {
     pub stage: Stage,
     pub iat: u64,
     pub exp: u64,
+    /// Multiple companies (D95): the company the token opens. Tokens made before it have none
+    /// and open the books in the data folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company: Option<String>,
 }
 
 #[derive(Clone)]
@@ -51,15 +55,38 @@ impl JwtKeys {
     }
 
     pub fn sign(&self, user_id: &str, username: &str, stage: Stage) -> AppResult<String> {
+        self.sign_for(user_id, username, stage, None)
+    }
+
+    /// A token for `company` (none = the books in the data folder).
+    pub fn sign_for(&self, user_id: &str, username: &str, stage: Stage, company: Option<&str>) -> AppResult<String> {
         let ttl = match stage {
             Stage::Pre2fa => PRE_2FA_TTL_SECS,
             Stage::Authenticated => ACCESS_TTL_SECS,
         };
-        self.sign_with(user_id, username, stage, now_secs(), ttl)
+        let iat = now_secs();
+        self.sign_claims(Claims {
+            sub: user_id.to_string(),
+            username: username.to_string(),
+            stage,
+            iat,
+            exp: iat + ttl,
+            company: company.map(str::to_string),
+        })
     }
 
     pub fn sign_with(&self, user_id: &str, username: &str, stage: Stage, iat: u64, ttl: u64) -> AppResult<String> {
-        let claims = Claims { sub: user_id.to_string(), username: username.to_string(), stage, iat, exp: iat + ttl };
+        self.sign_claims(Claims {
+            sub: user_id.to_string(),
+            username: username.to_string(),
+            stage,
+            iat,
+            exp: iat + ttl,
+            company: None,
+        })
+    }
+
+    fn sign_claims(&self, claims: Claims) -> AppResult<String> {
         encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)
             .map_err(|e| AppError::internal(format!("jwt sign: {e}")))
     }

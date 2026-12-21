@@ -12,6 +12,7 @@ import PasswordInput, { StrengthBar } from '../components/PasswordInput';
 import { useAuth } from '../contexts/AuthContext';
 import { toast } from '../lib/toast';
 import { permissionLabel } from '../lib/permissions';
+import { listCompanies } from '../lib/companies';
 
 /**
  * D36: who can sign in, their role and their security status. Changes go through dialogs that
@@ -59,6 +60,10 @@ export default function Users() {
   const [resetting, setResetting] = useState<UserRow | null>(null);
   const [resetPwd, setResetPwd] = useState({ password: '', again: '' });
   const [confirm, setConfirm] = useState<Confirm>(null);
+  // D95: someone who already signs in to another company on this PC, made a user here too.
+  const [severalCompanies, setSeveralCompanies] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [addForm, setAddForm] = useState({ email: '', roleId: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -70,10 +75,14 @@ export default function Users() {
       .catch(() => {});
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => {
+    listCompanies().then((list) => setSeveralCompanies(list.length > 1)).catch(() => {});
+  }, []);
 
   const openNew = () => { setForm({ email: '', username: '', password: '', again: '', roleId: '' }); setError(''); setCreating(true); };
   useCommand('new', openNew);
-  useCommand('close', () => { setCreating(false); setEditing(null); setResetting(null); setEmailing(null); });
+  useCommand('close', () => { setCreating(false); setEditing(null); setResetting(null); setEmailing(null); setAdding(false); });
+  const openAdd = () => { setAddForm({ email: '', roleId: '' }); setError(''); setAdding(true); };
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -107,6 +116,13 @@ export default function Users() {
       email: form.email.trim(), ...(form.username.trim() ? { username: form.username.trim() } : {}),
       password: form.password, roleId: form.roleId || undefined,
     }), `User ${form.email.trim()} created. They sign in with that email.`, () => setCreating(false));
+  };
+  const addExisting = (e: FormEvent) => {
+    e.preventDefault();
+    const role = roles.find((r) => r.id === addForm.roleId);
+    run(() => api.post('/users/existing', { email: addForm.email.trim(), roleId: addForm.roleId || undefined }),
+      `${addForm.email.trim()} can now open this company too${role ? `, as ${role.name}` : ''}. They sign in as before.`,
+      () => setAdding(false));
   };
   const saveEmail = (e: FormEvent) => {
     e.preventDefault();
@@ -151,7 +167,16 @@ export default function Users() {
       <PageHeader
         title="Users"
         subtitle={`${active} active of ${rows.length} · ${withTwoFactor} with two-factor sign-in`}
-        action={<button onClick={openNew} className="btn btn-primary">+ New User</button>}
+        action={
+          <div className="flex gap-2">
+            {severalCompanies && (
+              <button onClick={openAdd} className="btn btn-secondary" title="Someone who already signs in to another company on this PC">
+                Add from another company…
+              </button>
+            )}
+            <button onClick={openNew} className="btn btn-primary">+ New User</button>
+          </div>
+        }
       />
 
       <div className="flex items-center gap-3 mb-3">
@@ -226,6 +251,43 @@ export default function Users() {
               <select className="mt-1" value={form.roleId} onChange={(e) => setForm({ ...form, roleId: e.target.value })} aria-label="Role">{roleOptions}</select>
             </label>
             <RoleSummary role={roles.find((r) => r.id === form.roleId)} />
+            {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
+            {error.includes('already exists') && severalCompanies && (
+              <p className="text-xs text-gray-600">
+                If they already work in another company on this PC, use{' '}
+                <button type="button" className="text-orange-700 underline" onClick={() => { setCreating(false); openAdd(); }}>Add from another company</button>{' '}
+                instead.
+              </p>
+            )}
+          </form>
+        </Dialog>
+      )}
+
+      {adding && (
+        <Dialog
+          title="Add someone from another company"
+          width={480}
+          onClose={() => !busy && setAdding(false)}
+          buttons={
+            <>
+              <button type="submit" form="add-existing" className="btn btn-primary" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setAdding(false)}>Cancel</button>
+            </>
+          }
+        >
+          <form id="add-existing" onSubmit={addExisting} className="space-y-3">
+            <p className="text-sm text-gray-600">
+              For someone who already signs in to another company on this PC. They keep their email and
+              password; here they get the role you choose. Their role in their other companies doesn't change.
+            </p>
+            <label className="block text-xs font-medium text-gray-600">Their email (or username)
+              <input className="mt-1" required type="text" placeholder="name@company.com" autoFocus value={addForm.email}
+                onChange={(e) => setAddForm({ ...addForm, email: e.target.value })} aria-label="Their email" />
+            </label>
+            <label className="block text-xs font-medium text-gray-600">Role in this company
+              <select className="mt-1" value={addForm.roleId} onChange={(e) => setAddForm({ ...addForm, roleId: e.target.value })} aria-label="Role in this company">{roleOptions}</select>
+            </label>
+            <RoleSummary role={roles.find((r) => r.id === addForm.roleId)} />
             {error && <p className="text-sm text-red-600" role="alert">{error}</p>}
           </form>
         </Dialog>

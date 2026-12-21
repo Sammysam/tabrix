@@ -21,7 +21,7 @@
 
 use crate::{opt, overflow};
 use app_core::ids::new_id;
-use app_core::money::Money;
+use app_core::money::{Money, Rounding};
 use app_core::time::now_iso;
 use app_core::{AppError, AppResult};
 use database::{Db, Tx};
@@ -94,8 +94,8 @@ impl TaxCode {
 }
 
 /// Rounds `n / d` half-up to the cent, or to a whole unit for a currency without decimals (D29).
-fn round_money(n: i128, d: i128) -> i128 {
-    let step = i128::from(app_core::money::rounding_step());
+fn round_money(n: i128, d: i128, rounding: Rounding) -> i128 {
+    let step = i128::from(rounding.step());
     div_round_half_up(n, d * step) * step
 }
 
@@ -113,13 +113,13 @@ fn to_money(cents: i128) -> AppResult<Money> {
 }
 
 /// The tax in `amount` (cents) at one `rate`, rounded half-up.
-pub fn tax_of(amount: Money, rate: i64, inclusive: bool) -> AppResult<Money> {
+pub fn tax_of(amount: Money, rate: i64, inclusive: bool, rounding: Rounding) -> AppResult<Money> {
     let cents = i128::from(amount.cents());
     let rate = i128::from(rate);
     let tax = if inclusive {
-        round_money(cents * rate, HUNDRED_PERCENT + rate)
+        round_money(cents * rate, HUNDRED_PERCENT + rate, rounding)
     } else {
-        round_money(cents * rate, HUNDRED_PERCENT)
+        round_money(cents * rate, HUNDRED_PERCENT, rounding)
     };
     to_money(tax)
 }
@@ -138,7 +138,7 @@ pub struct TaxPart {
 pub type Rates = Vec<(String, i64, bool)>;
 
 /// Splits the tax on a line `amount` into its parts (pure arithmetic, see the module notes).
-pub fn split_parts(amount: Money, rates: &Rates, inclusive: bool) -> AppResult<Vec<TaxPart>> {
+pub fn split_parts(amount: Money, rates: &Rates, inclusive: bool, rounding: Rounding) -> AppResult<Vec<TaxPart>> {
     let cents = i128::from(amount.cents());
     let exclusive_on = |net: i128| -> Vec<(String, i128)> {
         let mut before = 0i128;
@@ -146,7 +146,7 @@ pub fn split_parts(amount: Money, rates: &Rates, inclusive: bool) -> AppResult<V
             .iter()
             .map(|(id, rate, compound)| {
                 let base = net + if *compound { before } else { 0 };
-                let t = round_money(base * i128::from(*rate), HUNDRED_PERCENT);
+                let t = round_money(base * i128::from(*rate), HUNDRED_PERCENT, rounding);
                 before += t;
                 (id.clone(), t)
             })
@@ -155,7 +155,7 @@ pub fn split_parts(amount: Money, rates: &Rates, inclusive: bool) -> AppResult<V
     let parts = if !inclusive {
         exclusive_on(cents)
     } else if rates.len() == 1 {
-        vec![(rates[0].0.clone(), i128::from(tax_of(amount, rates[0].1, true)?.cents()))]
+        vec![(rates[0].0.clone(), i128::from(tax_of(amount, rates[0].1, true, rounding)?.cents()))]
     } else {
         // The combined rate, in millionths of a percent-unit: exact for plain parts, and to a
         // twelfth decimal for compound ones (far below a cent).
@@ -166,7 +166,7 @@ pub fn split_parts(amount: Money, rates: &Rates, inclusive: bool) -> AppResult<V
             let base = S + if *compound { combined } else { 0 };
             combined += base * r / S;
         }
-        let net = round_money(cents * S, S + combined);
+        let net = round_money(cents * S, S + combined, rounding);
         let total = cents - net;
         let mut parts = exclusive_on(net);
         let sum: i128 = parts.iter().map(|(_, t)| *t).sum();
@@ -179,8 +179,8 @@ pub fn split_parts(amount: Money, rates: &Rates, inclusive: bool) -> AppResult<V
 }
 
 /// `(net, tax, gross)` of a line amount at one rate.
-pub fn split(amount: Money, rate: i64, inclusive: bool) -> AppResult<(Money, Money, Money)> {
-    let tax = tax_of(amount, rate, inclusive)?;
+pub fn split(amount: Money, rate: i64, inclusive: bool, rounding: Rounding) -> AppResult<(Money, Money, Money)> {
+    let tax = tax_of(amount, rate, inclusive, rounding)?;
     if inclusive {
         Ok((amount.checked_sub(tax).ok_or_else(overflow)?, tax, amount))
     } else {
@@ -219,7 +219,8 @@ pub async fn line_tax(
             )))
         }
     };
-    let mut parts = split_parts(amount, &rates, inclusive)?;
+    let rounding = crate::fx::rounding(conn).await?;
+    let mut parts = split_parts(amount, &rates, inclusive, rounding)?;
     for p in &mut parts {
         p.recoverable = recoverable.get(&p.tax_code_id).copied().unwrap_or(true);
     }
@@ -456,7 +457,7 @@ async fn check_components(tx: &mut Tx, parts: &[(String, bool)]) -> AppResult<(i
         rates.push((code.id, code.rate, *compound));
     }
     // The combined rate: the tax on 100.00, as a percentage with four decimals.
-    let on_hundred = split_parts(Money::from_cents(1_000_000), &rates, false)?;
+    let on_hundred = split_parts(Money::from_cents(1_000_000), &rates, false, crate::fx::rounding(tx).await?)?;
     let combined = on_hundred.iter().map(|p| p.amount.cents()).sum::<i64>();
     let (sales, purchase) = accounts.unwrap_or_default();
     Ok((combined, sales, purchase))
@@ -639,15 +640,15 @@ mod tests {
 
     #[test]
     fn exclusive_and_inclusive_tax_round_half_up_per_line() -> AppResult<()> {
-        assert_eq!(split(m("100"), 180_000, false)?, (m("100"), m("18"), m("118")));
-        assert_eq!(split(m("118"), 180_000, true)?, (m("100"), m("18"), m("118")));
+        assert_eq!(split(m("100"), 180_000, false, Rounding::CENTS)?, (m("100"), m("18"), m("118")));
+        assert_eq!(split(m("118"), 180_000, true, Rounding::CENTS)?, (m("100"), m("18"), m("118")));
         // 8.875% of 10.00 = 0.8875 → 0.89; 10% of 0.05 = 0.005 → 0.01 (half-up).
-        assert_eq!(tax_of(m("10"), 88_750, false)?, m("0.89"));
-        assert_eq!(tax_of(m("0.05"), 100_000, false)?, m("0.01"));
-        assert_eq!(tax_of(m("0.04"), 100_000, false)?, Money::ZERO);
+        assert_eq!(tax_of(m("10"), 88_750, false, Rounding::CENTS)?, m("0.89"));
+        assert_eq!(tax_of(m("0.05"), 100_000, false, Rounding::CENTS)?, m("0.01"));
+        assert_eq!(tax_of(m("0.04"), 100_000, false, Rounding::CENTS)?, Money::ZERO);
         // Inclusive 15% in 100.00: 100 × 15/115 = 13.043… → 13.04, net 86.96.
-        assert_eq!(split(m("100"), 150_000, true)?, (m("86.96"), m("13.04"), m("100")));
-        assert_eq!(split(m("100"), 0, false)?, (m("100"), Money::ZERO, m("100")));
+        assert_eq!(split(m("100"), 150_000, true, Rounding::CENTS)?, (m("86.96"), m("13.04"), m("100")));
+        assert_eq!(split(m("100"), 0, false, Rounding::CENTS)?, (m("100"), Money::ZERO, m("100")));
         Ok(())
     }
 
@@ -669,16 +670,16 @@ mod tests {
         let plain: Rates =
             vec![("state".into(), 60_000, false), ("county".into(), 10_000, false), ("city".into(), 12_500, false)];
         assert_eq!(
-            split_parts(m("10"), &plain, false)?,
+            split_parts(m("10"), &plain, false, Rounding::CENTS)?,
             vec![part("state", "0.6"), part("county", "0.1"), part("city", "0.13")]
         );
         // 5% then a compound 10% on 100: 5.00, then 10% of 105 = 10.50.
         let compound: Rates = vec![("a".into(), 50_000, false), ("b".into(), 100_000, true)];
-        assert_eq!(split_parts(m("100"), &compound, false)?, vec![part("a", "5"), part("b", "10.5")]);
+        assert_eq!(split_parts(m("100"), &compound, false, Rounding::CENTS)?, vec![part("a", "5"), part("b", "10.5")]);
         // Including tax: 115.50 holds exactly 5.00 + 10.50 on a net of 100.00.
-        assert_eq!(split_parts(m("115.5"), &compound, true)?, vec![part("a", "5"), part("b", "10.5")]);
+        assert_eq!(split_parts(m("115.5"), &compound, true, Rounding::CENTS)?, vec![part("a", "5"), part("b", "10.5")]);
         // Including 8.25% in 10.00: net 9.24, parts 0.55 + 0.09 + 0.12 = 0.76 = 10.00 − 9.24.
-        let inc = split_parts(m("10"), &plain, true)?;
+        let inc = split_parts(m("10"), &plain, true, Rounding::CENTS)?;
         assert_eq!(inc.iter().map(|p| p.amount.cents()).sum::<i64>(), 76);
         Ok(())
     }

@@ -3,56 +3,51 @@
 //! `invoices` and `banking`.
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized};
+use crate::extract::{perm, Authorized, Books};
 use crate::state::AppState;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::Path as UrlPath;
 use axum::Json;
 use integrations::{common, Connector};
 use ledger::AccountType;
 use serde_json::{Map, Value};
-use std::path::Path;
-
-fn data_dir(s: &AppState) -> AppResult<&Path> {
-    s.data_dir.as_deref().ok_or_else(|| AppError::internal("no data directory configured"))
-}
 
 fn connector(id: &str) -> AppResult<Connector> {
     Connector::parse(id).ok_or_else(|| AppError::NotFound(format!("No integration called {id}")))
 }
 
 /// Every connector and its state.
-pub async fn list(State(s): State<AppState>, _auth: Authorized<perm::Settings>) -> AppResult<Json<Value>> {
+pub async fn list(Books(s): Books, _auth: Authorized<perm::Settings>) -> AppResult<Json<Value>> {
     let mut out = Vec::new();
     for c in Connector::ALL {
-        out.push(common::connected_status(&s.db, data_dir(&s)?, c).await?);
+        out.push(common::connected_status(&s.db, &s.home()?, c).await?);
     }
     Ok(Json(Value::Array(out)))
 }
 
 pub async fn get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _auth: Authorized<perm::Settings>,
     UrlPath(id): UrlPath<String>,
 ) -> AppResult<Json<Value>> {
-    Ok(Json(common::connected_status(&s.db, data_dir(&s)?, connector(&id)?).await?))
+    Ok(Json(common::connected_status(&s.db, &s.home()?, connector(&id)?).await?))
 }
 
 pub async fn connect(
-    State(s): State<AppState>,
+    Books(s): Books,
     _auth: Authorized<perm::Settings>,
     UrlPath(id): UrlPath<String>,
     body: JsonBody,
 ) -> AppResult<Json<Value>> {
-    Ok(Json(integrations::connect(&s.db, data_dir(&s)?, connector(&id)?, &body.object()).await?))
+    Ok(Json(integrations::connect(&s.db, &s.home()?, connector(&id)?, &body.object()).await?))
 }
 
 pub async fn disconnect(
-    State(s): State<AppState>,
+    Books(s): Books,
     _auth: Authorized<perm::Settings>,
     UrlPath(id): UrlPath<String>,
 ) -> AppResult<Json<Value>> {
-    Ok(Json(common::disconnect(&s.db, data_dir(&s)?, connector(&id)?).await?))
+    Ok(Json(common::disconnect(&s.db, &s.home()?, connector(&id)?).await?))
 }
 
 /// `None` = not sent; `Some(None)` = cleared.
@@ -76,7 +71,7 @@ async fn check_account(s: &AppState, id: &str, allowed: &[AccountType], what: &s
 
 /// The account matching, start date, API version and automatic sync.
 pub async fn update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _auth: Authorized<perm::Settings>,
     UrlPath(id): UrlPath<String>,
     body: JsonBody,
@@ -137,22 +132,22 @@ pub async fn update(
         values.push(("taxMap", Some(Value::Object(clean).to_string())));
     }
     common::save(&s.db, c, &values).await?;
-    Ok(Json(common::connected_status(&s.db, data_dir(&s)?, c).await?))
+    Ok(Json(common::connected_status(&s.db, &s.home()?, c).await?))
 }
 
 /// Adds the connector's money account ("1090 Shopify Clearing", "1091 PayPal", "1092 Stripe").
 pub async fn clearing_account(
-    State(s): State<AppState>,
+    Books(s): Books,
     _auth: Authorized<perm::Settings>,
     UrlPath(id): UrlPath<String>,
 ) -> AppResult<Json<Value>> {
     let c = connector(&id)?;
     common::ensure_clearing_account(&s.db, c).await?;
-    Ok(Json(common::connected_status(&s.db, data_dir(&s)?, c).await?))
+    Ok(Json(common::connected_status(&s.db, &s.home()?, c).await?))
 }
 
 pub async fn sync(
-    State(s): State<AppState>,
+    Books(s): Books,
     auth: Authorized<perm::Invoices>,
     UrlPath(id): UrlPath<String>,
 ) -> AppResult<Json<Value>> {
@@ -160,7 +155,5 @@ pub async fn sync(
         return Err(AppError::Forbidden("Insufficient permissions".into()));
     }
     let may_create_customers = auth.user().has_permission("customers");
-    Ok(Json(
-        integrations::sync(&s.db, data_dir(&s)?, connector(&id)?, Some(&auth.user().id), may_create_customers).await?,
-    ))
+    Ok(Json(integrations::sync(&s.db, &s.home()?, connector(&id)?, Some(&auth.user().id), may_create_customers).await?))
 }

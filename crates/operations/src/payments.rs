@@ -275,10 +275,12 @@ pub async fn create_in(tx: &mut database::Tx, dto: CreatePayment) -> AppResult<P
         _ => (crate::fx::RATE_ONE, false, Money::ZERO, Money::ZERO),
     };
     let rate = if foreign { dto.exchange_rate.filter(|r| *r > 0).unwrap_or(doc_rate) } else { crate::fx::RATE_ONE };
-    let base_amount = crate::fx::to_base(dto.amount, rate)?;
-    let base_withheld = crate::fx::to_base(dto.withholding_amount, rate)?;
+    let rounding = crate::fx::rounding(tx).await?;
+    let base_amount = crate::fx::to_base(dto.amount, rate, rounding)?;
+    let base_withheld = crate::fx::to_base(dto.withholding_amount, rate, rounding)?;
     // What this clears off the books: the booked share, or everything left when settled in full.
-    let base_settled = if settled == outstanding { base_outstanding } else { crate::fx::to_base(settled, doc_rate)? };
+    let base_settled =
+        if settled == outstanding { base_outstanding } else { crate::fx::to_base(settled, doc_rate, rounding)? };
     let difference =
         base_settled.checked_sub(base_amount).and_then(|d| d.checked_sub(base_withheld)).ok_or_else(overflow)?;
 
@@ -460,6 +462,7 @@ async fn pay_liability(
     if let Some(v) = &dto.vendor_id {
         parties::find_one(tx, PartyKind::Vendor, v).await?;
     }
+    let rounding = crate::fx::rounding(tx).await?;
     let (rate, base) = match &bank.currency {
         Some(c) => {
             let Some(rate) = dto.exchange_rate.filter(|r| *r > 0) else {
@@ -468,7 +471,7 @@ async fn pay_liability(
                     bank.code, bank.name
                 )));
             };
-            (rate, crate::fx::to_base(dto.amount, rate)?)
+            (rate, crate::fx::to_base(dto.amount, rate, rounding)?)
         }
         None => (crate::fx::RATE_ONE, dto.amount),
     };

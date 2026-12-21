@@ -26,6 +26,18 @@ pub fn bearer_token(parts: &Parts) -> Option<String> {
     (scheme.eq_ignore_ascii_case("bearer") && it.next().is_none()).then(|| token.to_string())
 }
 
+/// The app state with the books and files of the company the request is for (D95). Every
+/// handler takes the state this way, so none can read another company's books by mistake.
+pub struct Books(pub AppState);
+
+impl FromRequestParts<AppState> for Books {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        Ok(Books(state.for_request(&parts.extensions)?))
+    }
+}
+
 pub struct CurrentUser {
     pub user: User,
     pub claims: Claims,
@@ -104,8 +116,14 @@ async fn by_key(parts: &Parts, state: &AppState, token: &str) -> Result<CurrentU
     if !user.is_active {
         return Err(AppError::Forbidden("Account is inactive".into()));
     }
-    let claims =
-        Claims { sub: user.id.clone(), username: user.username.clone(), stage: Stage::Authenticated, iat: 0, exp: 0 };
+    let claims = Claims {
+        sub: user.id.clone(),
+        username: user.username.clone(),
+        stage: Stage::Authenticated,
+        iat: 0,
+        exp: 0,
+        company: Some(state.company_id.clone()),
+    };
     Ok(CurrentUser { user, claims, via_key: Some(key) })
 }
 
@@ -114,6 +132,9 @@ impl FromRequestParts<AppState> for CurrentUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let token = bearer_token(parts).ok_or_else(AppError::unauthorized_default)?;
+        // D95: the user record of the request's company; without one there, the person isn't
+        // a user of that company and is refused like an unknown user.
+        let state = &state.for_request(&parts.extensions)?;
         if api_keys::looks_like_key(&token) {
             return by_key(parts, state, &token).await;
         }
@@ -121,9 +142,11 @@ impl FromRequestParts<AppState> for CurrentUser {
         if claims.stage != Stage::Authenticated {
             return Err(AppError::Unauthorized("Full authentication required".into()));
         }
-        let user = users::get_by_id(&state.db, &claims.sub).await?.ok_or_else(AppError::unauthorized_default)?;
+        let user = users::get_signed_in(&state.directory, &state.db, &claims.sub)
+            .await?
+            .ok_or_else(AppError::unauthorized_default)?;
         // D52: sign-ins made before a password / 2FA reset or switch-off have ended.
-        if !auth::sessions::still_valid(&state.db, &user.id, claims.iat).await? {
+        if !auth::sessions::still_valid(&state.directory, &user.id, claims.iat).await? {
             return Err(AppError::unauthorized_default());
         }
         if !user.is_active {

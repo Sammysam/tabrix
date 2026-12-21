@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 export interface ToolbarButton {
   label: string;
@@ -9,7 +9,7 @@ export interface ToolbarButton {
 }
 
 /** Icon bar under the menu: small icon over a short label. `null` draws a divider. */
-export default function Toolbar({ buttons }: { buttons: (ToolbarButton | null)[] }) {
+export default function Toolbar({ buttons, end }: { buttons: (ToolbarButton | null)[]; end?: ReactNode }) {
   return (
     <div role="toolbar" aria-label="Main toolbar" className="desk-toolbar">
       {buttons.map((b, i) =>
@@ -29,6 +29,7 @@ export default function Toolbar({ buttons }: { buttons: (ToolbarButton | null)[]
           </button>
         ),
       )}
+      {end && <div className="ml-auto flex items-center pl-2">{end}</div>}
     </div>
   );
 }

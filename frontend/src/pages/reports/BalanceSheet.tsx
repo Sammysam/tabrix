@@ -8,6 +8,8 @@ import { ReportTable } from '../../components/ReportTable';
 import { sectionRows, type AccountLine } from '../../lib/reportRows';
 import { lastYearEnd, shiftYears } from '../../lib/periods';
 import { fmtDate, todayIso } from '../../lib/region';
+import { BarChart, ChartCard, DonutChart } from '../../components/Charts';
+import { CHART } from '../../lib/charts';
 
 interface BalanceSheetData {
   assets: AccountLine[];
@@ -79,7 +81,7 @@ export default function BalanceSheet() {
         subtitle={data ? `As of ${fmtDate(ranAsOf)} · click an account to see its entries` : undefined}
         action={
           <div className="flex gap-2 items-center">
-            <label className="flex items-center gap-1.5 text-xs text-gray-600 mr-2">
+            <label className="flex items-center gap-1.5 text-xs text-gray-600 mr-2 whitespace-nowrap">
               <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
               Show accounts with no balance
             </label>
@@ -95,6 +97,29 @@ export default function BalanceSheet() {
           </div>
         }
       />
+      {data && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 max-w-5xl mb-3" data-testid="bs-charts">
+          <ChartCard title="What the company owns" note={`As of ${fmtDate(ranAsOf)}`}>
+            <DonutChart
+              label="Assets by account"
+              centre="Assets"
+              slices={(data.assets ?? []).map((l) => ({ label: l.account.name, value: Number(l.balance ?? 0) }))}
+            />
+          </ChartCard>
+          <ChartCard title="Owns and owes">
+            <BarChart
+              label="Total assets, liabilities and equity"
+              height={150}
+              categories={['Assets', 'Liabilities', 'Equity']}
+              series={[{
+                name: 'Amount', color: CHART.revenue, colors: [CHART.revenue, CHART.expenses, CHART.profit],
+                // Equity as the report totals it: the equity accounts plus the profit to date.
+                values: [Number(data.totalAssets), Number(data.totalLiabilities), Number(data.totalEquity) + Number(data.retainedEarnings)],
+              }]}
+            />
+          </ChartCard>
+        </div>
+      )}
       {data && (
         <div className={`grid grid-cols-1 ${compareHeader ? '' : 'xl:grid-cols-2'} gap-3 max-w-5xl items-start`}>
           <div className="space-y-3">

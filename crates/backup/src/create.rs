@@ -35,12 +35,15 @@ pub struct BackupInfo {
 }
 
 /// Removes `*.qbak.partial` files an interrupted backup left in `dir`.
-pub fn remove_partials(dir: &Path) -> std::io::Result<usize> {
+/// Only `company`'s own: another company may be writing a backup into the same folder (D95).
+pub fn remove_partials(dir: &Path, company: &crate::Company) -> std::io::Result<usize> {
     let mut n = 0;
+    let prefixes = company.file_prefixes();
     if let Ok(entries) = fs::read_dir(dir) {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if name.ends_with(&format!(".{EXTENSION}.partial")) && fs::remove_file(e.path()).is_ok() {
+            let ours = prefixes.iter().any(|p| name.starts_with(p.as_str()));
+            if ours && name.ends_with(&format!(".{EXTENSION}.partial")) && fs::remove_file(e.path()).is_ok() {
                 n += 1;
             }
         }
@@ -118,30 +121,31 @@ async fn snapshot_facts(path: &Path) -> BackupResult<(i64, std::collections::BTr
     Ok((schema, counts, referenced))
 }
 
-/// Takes a backup of the live installation into `dest_dir` and verifies it before returning.
-pub async fn create_backup(db: &Db, data_dir: &Path, dest_dir: &Path, kek: &Kek) -> BackupResult<BackupInfo> {
+/// Takes a backup of a company's live books (`db`, its files in `company.home`) into `dest_dir`
+/// and verifies it before returning.
+pub async fn create_backup(db: &Db, company: &crate::Company, dest_dir: &Path, kek: &Kek) -> BackupResult<BackupInfo> {
     fs::create_dir_all(dest_dir)?;
-    remove_partials(dest_dir)?;
-    let work_root = data_dir.join("backup-work");
+    remove_partials(dest_dir, company)?;
+    let work_root = company.home.join("backup-work");
     let _ = fs::remove_dir_all(&work_root);
     let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S").to_string();
     let work = work_root.join(&stamp);
     fs::create_dir_all(work.join("files"))?;
-    let result = build(db, data_dir, dest_dir, kek, &work, &stamp).await;
+    let result = build(db, company, dest_dir, kek, &work, &stamp).await;
     let _ = fs::remove_dir_all(&work_root);
     result
 }
 
 async fn build(
     db: &Db,
-    data_dir: &Path,
+    company: &crate::Company,
     dest_dir: &Path,
     kek: &Kek,
     work: &Path,
     stamp: &str,
 ) -> BackupResult<BackupInfo> {
     let snapshot = work.join("accounting.db");
-    let files_root = data_dir.join("files");
+    let files_root = company.home.join("files");
     let file_keys;
     {
         // Holding the only writer connection: no commit can happen until the files are linked.
@@ -156,11 +160,11 @@ async fn build(
         tracing::warn!(count = missing_files.len(), "backup: files referenced by the database are missing on disk");
     }
 
-    let key_path = data_dir.join("secrets").join(app_core::secrets::STORAGE_KEY_FILE);
+    let key_path = company.storage_key_dir.join(app_core::secrets::STORAGE_KEY_FILE);
     let storage_key = if key_path.exists() { Some(app_core::secrets::load_or_create(&key_path, 32)?) } else { None };
 
     let created_at = app_core::time::now_iso();
-    let name = format!("{}{stamp}.{}", crate::create::FILE_PREFIX, EXTENSION);
+    let name = format!("{}{stamp}.{}", company.file_prefix(), EXTENSION);
     let final_path = dest_dir.join(&name);
     let partial = dest_dir.join(format!("{name}.partial"));
 

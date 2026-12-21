@@ -177,6 +177,9 @@ pub struct ModelInfo {
     pub note: &'static str,
     pub size_bytes: u64,
     pub memory_gb: f64,
+    /// The specs shown for it.
+    pub minimum: &'static str,
+    pub recommended: &'static str,
     pub installed: bool,
 }
 
@@ -261,6 +264,8 @@ impl Assistant {
                     note: m.note,
                     size_bytes: m.size(),
                     memory_gb: m.memory_gb,
+                    minimum: m.minimum.text,
+                    recommended: m.recommended.text,
                     installed: store::installed(&store::model_dir(&self.root, m), m),
                 })
                 .collect(),

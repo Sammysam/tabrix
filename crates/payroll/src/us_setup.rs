@@ -644,7 +644,8 @@ fn figures_json(f: &us::UsFigures) -> Value {
 pub fn period_gross(t: &UsTax, periods: i64, hours: Option<Money>) -> AppResult<Money> {
     if t.pay_type == "HOURLY" {
         let hours = hours.ok_or_else(|| AppError::bad_request("hours is required for an hourly employee"))?;
-        return Money::line_amount(hours, t.hourly_rate).ok_or_else(|| AppError::bad_request("Amount is too large"));
+        return Money::line_amount(hours, t.hourly_rate, app_core::money::Rounding::CENTS)
+            .ok_or_else(|| AppError::bad_request("Amount is too large"));
     }
     let n = i128::from(t.annual_salary.cents());
     let d = i128::from(periods);

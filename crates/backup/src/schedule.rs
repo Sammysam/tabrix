@@ -1,19 +1,20 @@
-//! Automatic backups: settings in `<data_dir>/backup-settings.json`, the outcome of the last
-//! attempt in `<data_dir>/backup-status.json`.
+//! Automatic backups: settings in `<home>/backup-settings.json`, the outcome of the last attempt
+//! in `<home>/backup-status.json`, where `home` is the company's own folder (D95: each company
+//! has its own; for the first company it is the data folder). The app runs [`run_if_due`] for
+//! every company each hour.
 //!
 //! An office PC is not always on at a fixed hour, so "every N days" (D62; 1 = daily) means:
 //! whenever the app is running, check every hour and back up if the last successful backup is
 //! more than N days old (and right after start if one is overdue). Old scheduled backups beyond `keep` are deleted,
 //! newest kept; files made by hand are never deleted.
 
-use crate::create::{create_backup, BackupInfo, EXTENSION, FILE_PREFIX, LEGACY_FILE_PREFIXES};
+use crate::create::{create_backup, BackupInfo, EXTENSION};
 use crate::keys;
 use crate::BackupResult;
 use database::Db;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const SETTINGS: &str = "backup-settings.json";
 const STATUS: &str = "backup-status.json";
@@ -122,23 +123,26 @@ pub fn next_due(settings: &Settings, status: &Status) -> Option<String> {
 }
 
 /// The timestamp part of a backup file name made by the app, under its current or an old prefix.
-fn stamp_of(name: &str) -> Option<&str> {
-    std::iter::once(FILE_PREFIX).chain(LEGACY_FILE_PREFIXES).find_map(|prefix| name.strip_prefix(prefix))
+fn stamp_of<'a>(name: &'a str, prefixes: &[String]) -> Option<&'a str> {
+    prefixes.iter().find_map(|prefix| name.strip_prefix(prefix.as_str()))
 }
 
-/// Deletes the oldest scheduled backups beyond `keep`.
-pub fn prune(dir: &Path, keep: u32) -> std::io::Result<Vec<PathBuf>> {
+/// Deletes `company`'s oldest scheduled backups beyond `keep` (never another company's).
+pub fn prune(dir: &Path, keep: u32, company: &crate::Company) -> std::io::Result<Vec<PathBuf>> {
+    let prefixes = company.file_prefixes();
     let mut found: Vec<PathBuf> = fs::read_dir(dir)?
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            stamp_of(name).is_some() && name.ends_with(&format!(".{EXTENSION}"))
+            stamp_of(name, &prefixes).is_some() && name.ends_with(&format!(".{EXTENSION}"))
         })
         .collect();
     // Names carry a sortable UTC timestamp after the prefix (old and new names alike).
     found.sort_by(|a, b| {
-        let key = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).and_then(stamp_of).unwrap_or("").to_string();
+        let key = |p: &PathBuf| {
+            p.file_name().and_then(|n| n.to_str()).and_then(|n| stamp_of(n, &prefixes)).unwrap_or("").to_string()
+        };
         key(a).cmp(&key(b))
     });
     let excess = found.len().saturating_sub(keep.max(1) as usize);
@@ -172,8 +176,9 @@ pub fn is_unc_path(text: &str) -> bool {
 pub const NETWORK_FOLDER_REFUSED: &str = "Scheduled backup skipped: the backup folder is a network address. \
      Choose a folder on this PC (a drive letter such as C: or D:) under Settings → Backup";
 
-/// Runs a scheduled backup if one is due. Returns `None` when nothing was due.
-pub async fn run_if_due(db: &Db, data_dir: &Path) -> Option<BackupResult<BackupInfo>> {
+/// Runs `company`'s scheduled backup if one is due. Returns `None` when nothing was due.
+pub async fn run_if_due(db: &Db, company: &crate::Company) -> Option<BackupResult<BackupInfo>> {
+    let data_dir = company.home.as_path();
     let settings = load_settings(data_dir);
     let folder = settings.folder.clone().filter(|f| !f.trim().is_empty())?;
     if !settings.enabled || !older_than(&load_status(data_dir).last_success_at, settings.every_days) {
@@ -185,7 +190,7 @@ pub async fn run_if_due(db: &Db, data_dir: &Path) -> Option<BackupResult<BackupI
         record(data_dir, &Err(NETWORK_FOLDER_REFUSED.to_string()));
         return Some(Err(crate::BackupError::Refused(NETWORK_FOLDER_REFUSED.to_string())));
     }
-    let kek = match keys::load(&data_dir.join("secrets")) {
+    let kek = match keys::load(&company.secrets()) {
         Ok(Some(k)) => k,
         Ok(None) => {
             let msg = "Scheduled backup skipped: no backup password has been set".to_string();
@@ -195,29 +200,14 @@ pub async fn run_if_due(db: &Db, data_dir: &Path) -> Option<BackupResult<BackupI
         Err(e) => return Some(Err(e.into())),
     };
     let dest = PathBuf::from(folder).join(SCHEDULED_DIR);
-    let result = create_backup(db, data_dir, &dest, &kek).await;
+    let result = create_backup(db, company, &dest, &kek).await;
     record(data_dir, &result.as_ref().map(Clone::clone).map_err(ToString::to_string));
     if result.is_ok() {
-        if let Err(e) = prune(&dest, settings.keep) {
+        if let Err(e) = prune(&dest, settings.keep, company) {
             tracing::warn!("could not remove old scheduled backups: {e}");
         }
     }
     Some(result)
-}
-
-/// The background loop: shortly after start, then every hour.
-pub fn spawn(db: Db, data_dir: PathBuf) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(60)).await;
-        loop {
-            match run_if_due(&db, &data_dir).await {
-                Some(Ok(info)) => tracing::info!(file = %info.file, "scheduled backup written and verified"),
-                Some(Err(e)) => tracing::error!("scheduled backup failed: {e}"),
-                None => {}
-            }
-            tokio::time::sleep(Duration::from_secs(3600)).await;
-        }
-    })
 }
 
 #[cfg(test)]
@@ -271,7 +261,7 @@ mod unc_tests {
             &Settings { enabled: true, folder: Some(r"\\server\share".into()), keep: 3, every_days: 1 },
         )
         .expect("settings");
-        match run_if_due(&db, dir.path()).await {
+        match run_if_due(&db, &crate::Company::installation(dir.path())).await {
             Some(Err(crate::BackupError::Refused(m))) => assert_eq!(m, NETWORK_FOLDER_REFUSED),
             other => panic!("expected a refusal, got {other:?}"),
         }

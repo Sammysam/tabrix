@@ -22,7 +22,10 @@ const write = (k: string, v: string) => {
   try { localStorage.setItem(k, v); } catch { /* private window: shown again next time */ }
 };
 
-export default function GettingStarted() {
+/** Whether the administrator hid the checklist on this PC. */
+export const checklistHidden = () => read(HIDDEN) === '1';
+
+export default function GettingStarted({ onHide }: { onHide?: () => void } = {}) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [hidden, setHidden] = useState(read(HIDDEN) === '1');
   const [showDone, setShowDone] = useState(false);
@@ -91,7 +94,7 @@ export default function GettingStarted() {
             )}
           </p>
         </div>
-        <button type="button" className="btn-link text-xs" onClick={() => { write(HIDDEN, '1'); setHidden(true); }}>Hide this list</button>
+        <button type="button" className="btn-link text-xs" onClick={() => { write(HIDDEN, '1'); setHidden(true); onHide?.(); }}>Hide this list</button>
       </div>
       <div className="h-1 bg-[#f1f1f1]"><div className="h-1 bg-orange-500 transition-all" style={{ width: `${(done / items.length) * 100}%` }} /></div>
       <ul className="divide-y divide-[#f1f1f1]">

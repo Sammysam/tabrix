@@ -116,10 +116,17 @@ const clickText = (text, tag = 'button') => evaluate(`(() => {
   if (!el) throw new Error('no enabled ${tag} "' + ${J(text)} + '"');
   el.click(); return true; })()`);
 const has = (text) => `document.body.innerText.includes(${J(text)})`;
-const rowAction = (rowText, label) => evaluate(`(() => {
+const rowAction = (rowText, label) => evaluate(`(async () => {
   const row = [...document.querySelectorAll('tr')].find((tr) => tr.innerText.includes(${J(rowText)}));
   if (!row) throw new Error('no row ' + ${J(rowText)});
-  const b = [...row.querySelectorAll('button')].find((x) => x.textContent.trim() === ${J(label)});
+  let b = [...row.querySelectorAll('button')].find((x) => x.textContent.trim() === ${J(label)});
+  // Actions such as Delete, Void and Statement sit behind the row's ⋮ menu.
+  const dots = b ? null : row.querySelector('button[aria-label=Actions]');
+  if (dots) {
+    dots.click();
+    await new Promise((r) => setTimeout(r, 150));
+    b = [...document.querySelectorAll('.action-menu [role=menuitem]')].find((x) => x.textContent.trim() === ${J(label)});
+  }
   if (!b) throw new Error('no button ' + ${J(label)} + ' in row ' + ${J(rowText)}); b.click(); return true; })()`);
 /** Types into the input inside a <label> whose caption <span> reads `caption`. */
 const setLabeled = (caption, v) => evaluate(`(() => {
@@ -658,7 +665,7 @@ try {
     docs[key] = { id: bill.id, number: bill.billNumber };
     await go('/bills');
     await rowAction(bill.billNumber, 'Post');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${J(bill.billNumber)}) && tr.innerText.includes('POSTED'))`, 'bill posted');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${J(bill.billNumber)}) && /posted|unpaid|overdue/i.test(tr.innerText))`, 'bill posted');
   }
 
   async function payBill(b) {
@@ -690,7 +697,7 @@ try {
     await clickText('Save');
     await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${J(desc)}))`, 'expense row');
     await rowAction(desc, 'Post');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${J(desc)}) && tr.innerText.includes('POSTED'))`, 'expense posted');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${J(desc)}) && /posted|unpaid|overdue/i.test(tr.innerText))`, 'expense posted');
   }
 
   async function creditNote(inv) {

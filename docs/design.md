@@ -414,13 +414,14 @@ recommendations without answering each one individually; revisit any of them on 
 - **D28 Dates in the company's style** (2026-10-21): screens print `YYYY-MM-DD` dates with
   `fmtDate` (company locale, e.g. "30 Apr 2026", "Apr 30, 2026"); CSV export keeps ISO dates.
 - **D29 Currencies without decimals** (2026-10-21). Amounts stay in hundredths, but when the
-  company currency has no minor unit (JPY, KRW, VND, … — `app_core::money::ZERO_DECIMAL`) a
-  process-wide switch (`set_currency`, set at start-up and on every `region.currency` save)
+  company currency has no minor unit (JPY, KRW, VND, … — `app_core::money::ZERO_DECIMAL`) the
+  company's `Rounding` (since D95 stage 4 passed to the arithmetic, read from the company's own
+  `region.currency`; it was a process-wide switch before)
   makes line totals, tax parts and conversions round half-up to whole units, and `IsMoneyNumber`
   refuses fractional amounts ("…must be a whole amount…"); quantities use `IsQuantity` and keep
   two decimals. Three-decimal currencies (BHD, IQD, JOD, KWD, LYD, OMR, TND) are refused in
-  settings — hundredths cannot hold them. The switch is global, so tests that turn it on live in
-  their own test binary (`operations/tests/whole_units.rs`).
+  settings — hundredths cannot hold them. `operations/tests/whole_units.rs` checks yen and rupee
+  figures side by side.
 - **D30 Foreign-currency invoices and bills** (2026-10-21). An invoice or bill may carry a
   `currency` other than the company's, plus `exchangeRate` (home units per one foreign unit,
   8 decimals, `fx::RATE_ONE`). Amounts on the document stay in its own currency; it posts to the
@@ -1416,13 +1417,161 @@ recommendations without answering each one individually; revisit any of them on 
   9 December 2026 (Phi-4-mini-instruct, Q4_K_M, 46 of 46 on `tools/ai/score.py`; the earlier model
   scored 44, missing US sales tax and claiming back VAT) from the repository
   `Cenango/tabrix-ai-phi4-mini`, pinned to commit `ef6ade1`, which also holds a Q8_0 copy
-  (`model-q8.gguf`, not offered) and a model card. The tokenizer is unchanged. The new weights have
+  (`model-q8.gguf`, offered since D94) and a model card. The tokenizer is unchanged. The new weights have
   the same size as the old ones, so a model counts as installed only when each file has the
   checksum note written after its SHA-256 check (`<name>.sha256` in `<data>/models/tallycheck-trained/`).
   A PC with the earlier model therefore sees the model as not downloaded and an Administrator
   downloads it again under Settings → AI; a file already there with the expected checksum (the
   tokenizer) is hashed once and kept, the old weights are replaced in place, and a model still in
   memory is unloaded once the download finishes. The model folder and id stay `tallycheck-trained`.
+
+- **D94 Two model sizes and a recommendation for the PC** (requested 2026-12-10). The assistant offers
+  Tabrix's trained model in two sizes (`assistant::catalog::ALL`): **Ask Tabby Standard** (Q4_K_M,
+  2.5 GB, about 3.5 GB of memory; id and folder `tallycheck-trained`, D93) and **Ask Tabby Precise**
+  (Q8_0 of the same training, `model-q8.gguf`, 4.1 GB, about 5.5 GB of memory; id and folder
+  `tabrix-precise`, pinned to commit `5c246c7`; 46 of 46 on `tools/ai/score.py` too, about twice as
+  slow). Each model carries its minimum and recommended specs (`catalog::Needs`: threads, memory, free
+  disk and the text shown). `pc::fits_model` grades the PC for each model ("recommended", "minimum",
+  "below"; unknown values never make it "below", and unknown memory is never "recommended");
+  `pc::recommended_model` recommends Precise when the PC meets its recommended specs (8 or more
+  threads, 16 GB of memory — 15 GB as Windows reports it — and 8 GB of free disk), otherwise
+  Standard. `GET /api/assistant` gives each model's specs and `fits`. Settings → AI and the window
+  shown the first time Ask Tabby is clicked list both models with their size, memory, specs, how
+  this PC suits each one and a "Recommended for this PC" badge; a model the PC is below the minimum
+  for cannot be chosen. The first-time window preselects a model already on the PC, else the
+  recommended one; "Turn on and download" saves the choice (`PUT /api/assistant/model/choose`) and
+  downloads that model. Under Settings → AI the Administrator on the main PC switches between them;
+  each downloads into its own folder and the other stays until removed. With no choice saved, the
+  app uses a downloaded model (the recommended one first), else the recommended one.
+
+- **D95 Multiple companies, stage 1: one sign-in list** (requested 2026-12-18: one sign-in for
+  every company on a PC, a role per company; later stages add the companies themselves).
+  The data folder gains `directory.db` (migrations in `migrations/directory`, opened with
+  `Db::open_directory`; `auth::directory`): `people` (id = the user's id in the books, username,
+  email, password hash, two-step secret and on / off, timestamps; username unique, email unique
+  whatever its case), `recovery_keys` and `session_cutoffs` (same shape as in the books, keyed by
+  person), and `companies` (id, name, `folder` relative to the data folder — '' = the data folder
+  itself, where existing books stay, never moved or copied). The directory is the source of truth
+  for a person's sign-in details; each company's `users` row keeps the role and on / off for that
+  company plus a copy of the sign-in details, recovery key and cut-off, so a backup of one company
+  and an older Tabrix still sign people in, and backups are unchanged. Every change (create, rename,
+  email, password, admin reset, 2FA, recovery key, switch off, first administrator, create-admin)
+  opens the directory's transaction, then the books', writes both and commits the books first.
+  Sign-in, the 2FA steps, the recovery-key and Windows resets, the username lookup and every signed-in
+  request read the person from the directory (role and on / off from the books); a books row whose
+  copy is out of date never decides how anyone signs in. At every start (`server::open_directory`,
+  also `create-admin`) `directory::sync` adds the books' users the directory doesn't have (the first
+  start after updating, a restore, imported books), removes people no company's books know any more
+  (so restored books replace the people of the books they replaced) and brings every copy in the books
+  up to date; with one company a username or email clash cannot happen (later stages report it). The
+  books in the data folder are registered as the first company under `company.name` ("My company"
+  when blank). First run (D17) asks whether anyone is in the directory. Nothing changes on screen.
+  **Stages 2–3 (companies and per-request books).** A company added since has its own folder
+  `companies/<id>` (`accounting.db`, `files/` encrypted with the same storage key; `companies.rs`
+  accepts only '' and `companies/<uuid>` as folders and never creates missing books when opening).
+  At start (`server::open_companies`) every registered company is opened (copied to
+  `pre-upgrade/` before a schema upgrade, like the first); a company whose books can't be opened
+  stays closed and the directory sync then removes nobody. Sign-in tokens carry `company`
+  (tokens without it open the first company). `middleware::company_scope` reads it (or finds the
+  company whose books hold a Claude key) and every handler takes the state through
+  `extract::Books`, whose `db` and `files` are that company's; the activity log writes to it;
+  `CurrentUser` loads the person's user record from that company's books, so someone without one
+  there is refused. Sign-in opens the company asked for (`companyId`), else the one opened last
+  (`people."lastCompanyId"`), else the first where the person is switched on. Routes: `GET
+  /api/companies` (the signed-in person's companies, the open one `current`), `POST
+  /api/companies/{id}/open` (201, a token for another company they are switched on in), `POST
+  /api/companies {name}` (201, Administrators only: own books with the default chart and the name,
+  the creator its Administrator, a token that opens it); Claude keys can't use them. A person's
+  username, email, password and 2FA are changed for someone who also works in another company
+  only by an Administrator of every company they work in (403 otherwise) or by themselves;
+  switching someone off in one company ends their sign-ins and cancels their recovery key only
+  when no company has them switched on. Password resets with the recovery key or Windows work from
+  the directory and are logged in the person's company.
+  **Stage 4 (a currency per company).** The process-wide whole-units switch (`set_currency`,
+  `whole_units()`, `rounding_step()`) is gone. `app_core::money::Rounding` (`CENTS` /
+  `WHOLE_UNITS`, `for_currency`) is passed explicitly to `Money::line_amount`, `fits_currency`,
+  `operations::tax::{tax_of, split, split_parts}` and `fx::to_base`; every caller reads it with
+  `operations::fx::rounding(conn)` from the books it is working in (inside its transaction), the
+  tax return from its own settings; US payroll is always in dollars (`CENTS`). The check of amounts
+  typed in (`IsMoneyNumber`) and Ask Tabby's figures use the request's company: `company_scope` reads
+  that company's `region.currency` for each `/api` request and runs the request inside
+  `money::with_request_rounding` (a tokio task-local; Ask Tabby's answer task is given it
+  explicitly; outside a request nothing typed in is refused). Saving `region.currency` needs no
+  further step: the books read it whenever they work an amount out.
+  **Stage 5 (background jobs for every company).** `jobs::spawn` runs recurring invoices (after
+  5 s), automatic backups (after 60 s) and the automatic online-shop / payment syncs (after
+  120 s), then hourly, for every company open at that moment (a company added while the app runs
+  is included; one company's failure doesn't stop the others). Each company has its own folder
+  (`OpenCompany::home`: the data folder for the first, `companies/<id>` for others) holding its
+  files, its backup settings and status, its **own backup password** (`<home>/secrets`) and its
+  connection keys; the file-encryption key stays the installation's. `backup::Company`
+  (`home`, `storage_key_dir`, `tag`) is what `create_backup`, `schedule::run_if_due` and
+  `schedule::prune` take: the first company's backup files keep `Tabrix-backup-<time>.qbak`, the
+  others are `Tabrix-<first 8 of the company id>-backup-<time>.qbak`, and pruning and clearing
+  half-written files touch only the company's own names, so companies can share a backup folder.
+  Settings → Backup (status, password, automatic settings, Back up now, Choose folder) and the
+  online-shop / payment connections work in every company; restoring a backup follows the
+  company since stage 7.
+  **Stage 6 (screens).** After signing in (password, or the 2FA step), someone switched on in more
+  than one company sees **Choose a company** (`/choose-company`, the company opened last marked
+  "Opened last time"); with one company the app opens as before. The status bar shows the open
+  company (`company.name`), which is also the window title; clicking it opens the Companies window
+  (the companies the person works in, Open; Administrators: **+ Add a company…**, which creates it,
+  opens it and starts the company setup wizard). File has Switch company… (more than one company)
+  and Add a company… (Administrators). Opening another company stores the new token and reloads
+  the app, so no screen of the previous company stays on show; the Ask Tabby chat is cleared.
+  Users → **Add from another company…** (shown to people who work in more than one company):
+  `POST /api/users/existing {email, roleId}` (permission `users`, the same rights rules as giving a
+  role, 201) makes a person already in the directory (by email or username) a user of this company
+  with that role; 404 when nobody on this PC has that email, 409 when already a user here; logged as
+  "Added someone from another company". New user with an email someone on this PC already has
+  points to it.
+  **Stage 7 (restore, Ask Tabby, the Claude connector and LAN follow the company).** Restoring a
+  backup works in every company and replaces only that company's books: it is staged in the
+  company's own folder (`<home>/restore-staging`, `backup::stage_restore(file, key, &Company)`) and
+  swapped in at the next start before that company's books open (`companies::open_books` calls
+  `apply_pending_restore` for its folder; the first company's as before); the replaced books are
+  kept in that folder's `pre-restore-<time>`. A backup without a typed password opens with the
+  company's own backup password. The file-encryption key stays the installation's: a backup whose
+  key differs (another PC) has its files re-encrypted with this PC's key while it is staged, and
+  the key file is never replaced (a PC without a key yet, e.g. `accounting-server restore` on a new
+  PC, still takes the backup's). Staging answers `warnings`: the person restoring is not a user in
+  the backup (they won't open the company afterwards), and users of the backup whose username or
+  email a person of another company already has (they can't sign in until one is changed; the
+  directory keeps its person); Settings → Backup shows them with Cancel the restore. At each start
+  a company's name in the directory follows `company.name` in its books (a restore may bring
+  another). Ask Tabby: the chosen model and on / off are the PC's, kept in the first company's
+  books whichever company sets them, so every company uses the same model; chats and lookups use
+  the open company (D86 / D92). Claude keys (D41) open the company they were made in:
+  `GET /api-keys/me` and `/api-keys/setup` give `company`, Settings → Integrations → Claude says
+  which company its keys open and, with several companies, names the connector `tabrix-<company>`
+  so one company's connection doesn't replace another's. LAN clients (W6) sign in, choose and open
+  companies like this PC; backup and restore stay on the main PC.
+
+- **D96 Charts** (requested 2026-12-19, phase 1; the user chose the app's own chart pieces over a
+  library). `components/Charts.tsx` (`BarChart` grouped vertical bars with a value axis, hover
+  figures and an optional marker; `HBarChart`; `DonutChart`: the biggest 5 slices and "Other",
+  a legend with share and amount) and `lib/charts.ts` (fixed colours: revenue orange, expenses
+  grey, profit teal, loss red, ageing green to dark red). A chart with nothing to show says so.
+  Charts hold no `<table>`, so Excel / PDF / CSV export keeps writing the report tables only.
+  Dashboard: revenue and expenses by month (hover: revenue, expenses, profit; profit dot), costs
+  by account this year (ring; a slice opens the account's activity), what customers owe by age
+  (bars; opens AR Aging), top 5 customers this year (bars; opens the customer). Profit & Loss:
+  revenue, cost of goods, expenses and net income as bars (with the comparison period when one is
+  chosen) and costs by account as a ring, above the tables. AR / AP Aging: amounts by age.
+  `GET /api/reports/sales-by-customer?dateFrom&dateTo&limit` (permission `reports`; dates as for
+  P&L, `limit` 1–50, default 5): POSTED / PAID invoices by customer at their home-currency totals
+  (tax included, as booked), biggest first, `{customers: [{name, customerId, invoices, total}],
+  otherTotal, otherCount, total}`. Phase 2: a customer's or vendor's page shows the last 12
+  months invoiced (billed) against paid, in the home currency (customers from their statement
+  lines; vendors from their posted bills at the bill's rate and their payments' home amounts),
+  shown once there is something in those months; Cash Flow a bridge (`WaterfallChart`: cash at the
+  start, operating, investing, financing, cash at the end; additions green, reductions red);
+  Balance Sheet what the company owns (assets ring) and assets / liabilities / equity bars; Tax
+  Return tax charged on sales, paid on purchases and the difference (when there is tax in the
+  period); Sri Lankan and US pay runs where the payroll cost goes (net pay, employee taxes and
+  deductions, employer contributions; Sri Lankan amounts with `rs`). Charts take an optional
+  `format` for amounts.
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check

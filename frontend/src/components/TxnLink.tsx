@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 export default function TxnLink({ entryId, children }: { entryId?: string | null; children: React.ReactNode }) {
   if (!entryId) return <>{children}</>;
   return (
-    <Link className="report-link" to={`/ledger/entries/${entryId}`} title="Open the transaction" onClick={(e) => e.stopPropagation()}>
+    <Link className="doc-link" to={`/ledger/entries/${entryId}`} title="Open the transaction" onClick={(e) => e.stopPropagation()}>
       {children}
     </Link>
   );

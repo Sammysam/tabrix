@@ -1,11 +1,17 @@
 //! Users (reference `users.service.ts` and the user-facing parts of `auth.service.ts`).
 
+//!
+//! Multiple companies (stage 1): a person's sign-in details live in the [`directory`] and are
+//! copied onto their user record here; the role and on / off stay with each company's books.
+//! Every change to sign-in details is written to both, the directory first (see its notes).
+
+use crate::directory::{self, Directory, Person};
 use crate::password;
 use crate::roles::{self, Role};
 use app_core::ids::new_id;
 use app_core::time::now_iso;
 use app_core::{AppError, AppResult};
-use database::Db;
+use database::{Db, Tx};
 use serde::Serialize;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection};
@@ -127,42 +133,40 @@ pub async fn find_by_email(conn: &mut SqliteConnection, email: &str) -> AppResul
     }
 }
 
-/// D84: the user someone signs in as — by email or by username (the old way keeps working).
-pub async fn find_for_sign_in(conn: &mut SqliteConnection, identifier: &str) -> AppResult<Option<User>> {
-    let id = identifier.trim();
-    if id.contains('@') {
-        if let Some(u) = find_by_email(conn, id).await? {
-            return Ok(Some(u));
-        }
+/// D84: the user someone signs in as, found in the directory by email or username, with this
+/// company's role and on / off and the directory's sign-in details. `None` when either the
+/// directory or the books don't know them.
+pub async fn get_for_sign_in(dir: &Directory, db: &Db, identifier: &str) -> AppResult<Option<User>> {
+    match directory::get_for_sign_in(dir, identifier).await? {
+        Some(person) => with_person(db, person).await,
+        None => Ok(None),
     }
-    if let Some(u) = find_by_username(conn, id).await? {
-        return Ok(Some(u));
-    }
-    find_by_email(conn, id).await
 }
 
-pub async fn get_for_sign_in(db: &Db, identifier: &str) -> AppResult<Option<User>> {
-    let mut conn = db.read().acquire().await?;
-    find_for_sign_in(&mut conn, identifier).await
+/// The signed-in user `id`: the books' record with the directory's sign-in details (they are
+/// the ones that count). `None` when either doesn't know them.
+pub async fn get_signed_in(dir: &Directory, db: &Db, id: &str) -> AppResult<Option<User>> {
+    match directory::get(dir, id).await? {
+        Some(person) => with_person(db, person).await,
+        None => Ok(None),
+    }
 }
 
-/// D84: a free username made from an email ("anna.perera@example.com" → "anna.perera", then
-/// "anna.perera2", …), for users who give only their email.
-pub async fn username_from_email(conn: &mut SqliteConnection, email: &str) -> AppResult<String> {
-    let local = email.split('@').next().unwrap_or("");
-    let mut base: String =
-        local.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')).collect();
-    if base.chars().count() < 3 {
-        base = format!("user{base}");
-    }
-    let base: String = base.chars().take(60).collect();
-    let mut name = base.clone();
-    let mut n = 2;
-    while find_by_username(conn, &name).await?.is_some() {
-        name = format!("{base}{n}");
-        n += 1;
-    }
-    Ok(name)
+async fn with_person(db: &Db, person: Person) -> AppResult<Option<User>> {
+    let Some(mut user) = get_by_id(db, &person.id).await? else { return Ok(None) };
+    person.apply_to(&mut user);
+    Ok(Some(user))
+}
+
+/// Copies the person's sign-in details to the books, reads their record and commits both,
+/// the books first; then copies them to every other company's books.
+async fn finish(dir: &Directory, mut dtx: Tx, mut btx: Tx, id: &str) -> AppResult<User> {
+    directory::mirror_in(&mut dtx, &mut btx, id).await?;
+    let user = require(&mut btx, id).await?;
+    btx.commit().await?;
+    dtx.commit().await?;
+    directory::copy_out(dir, None, id).await;
+    Ok(user)
 }
 
 async fn email_taken(conn: &mut SqliteConnection, email: &str, except: Option<&str>) -> AppResult<()> {
@@ -220,18 +224,18 @@ pub async fn burn_equivalent_time(password: &str) -> AppResult<()> {
 
 async fn insert(
     conn: &mut SqliteConnection,
+    id: &str,
     username: &str,
     email: Option<&str>,
     password_hash: &str,
     role_id: Option<&str>,
-) -> AppResult<String> {
-    let id = new_id();
+) -> AppResult<()> {
     let now = now_iso();
     sqlx::query(
         r#"INSERT INTO "users" ("id","username","email","passwordHash","isTwoFactorEnabled","roleId","isActive","createdAt","updatedAt")
            VALUES (?1,?2,?3,?4,0,?5,1,?6,?6)"#,
     )
-    .bind(&id)
+    .bind(id)
     .bind(username)
     .bind(email.map(str::trim))
     .bind(password_hash)
@@ -239,7 +243,7 @@ async fn insert(
     .bind(&now)
     .execute(conn)
     .await?;
-    Ok(id)
+    Ok(())
 }
 
 pub struct CreateUser {
@@ -250,26 +254,42 @@ pub struct CreateUser {
     pub role_id: Option<String>,
 }
 
-pub async fn create_user(db: &Db, dto: CreateUser) -> AppResult<User> {
+/// A 409 when the username is taken in the directory or in these books.
+async fn username_free(dtx: &mut Tx, btx: &mut Tx, username: &str, except: Option<&str>) -> AppResult<()> {
+    directory::username_free(dtx, username, except).await?;
+    if let Some(u) = find_by_username(btx, username).await? {
+        if Some(u.id.as_str()) != except {
+            return Err(AppError::Conflict(format!("User {username} already exists")));
+        }
+    }
+    Ok(())
+}
+
+/// A 409 when the email is taken in the directory or in these books.
+async fn email_free(dtx: &mut Tx, btx: &mut Tx, email: &str, except: Option<&str>) -> AppResult<()> {
+    directory::email_free(dtx, email, except).await?;
+    email_taken(btx, email, except).await
+}
+
+pub async fn create_user(dir: &Directory, db: &Db, dto: CreateUser) -> AppResult<User> {
     let hash = hash_password(&dto.password).await?;
-    let mut tx = db.begin().await?;
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
     if let Some(email) = &dto.email {
-        email_taken(&mut tx, email, None).await?;
+        email_free(&mut dtx, &mut btx, email, None).await?;
     }
     let username = match (dto.username.trim(), &dto.email) {
-        ("", Some(email)) => username_from_email(&mut tx, email).await?,
+        ("", Some(email)) => directory::username_from_email(&mut dtx, email).await?,
         (name, _) => name.to_string(),
     };
-    if find_by_username(&mut tx, &username).await?.is_some() {
-        return Err(AppError::Conflict(format!("User {username} already exists")));
-    }
+    username_free(&mut dtx, &mut btx, &username, None).await?;
     if let Some(role_id) = &dto.role_id {
-        roles::find_by_id(&mut tx, role_id).await?;
+        roles::find_by_id(&mut btx, role_id).await?;
     }
-    let id = insert(&mut tx, &username, dto.email.as_deref(), &hash, dto.role_id.as_deref()).await?;
-    let user = require(&mut tx, &id).await?;
-    tx.commit().await?;
-    Ok(user)
+    let id = new_id();
+    directory::insert_in(&mut dtx, &id, &username, dto.email.as_deref(), &hash).await?;
+    insert(&mut btx, &id, &username, dto.email.as_deref(), &hash, dto.role_id.as_deref()).await?;
+    finish(dir, dtx, btx, &id).await
 }
 
 #[derive(Default)]
@@ -281,34 +301,33 @@ pub struct UpdateUser {
     pub is_active: Option<bool>,
 }
 
-pub async fn update_user(db: &Db, id: &str, dto: UpdateUser) -> AppResult<User> {
-    let mut tx = db.begin().await?;
-    let user = require(&mut tx, id).await?;
+pub async fn update_user(dir: &Directory, db: &Db, id: &str, dto: UpdateUser) -> AppResult<User> {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    let user = require(&mut btx, id).await?;
 
     let currently_active_admin = user.is_admin() && user.is_active;
     let will_be_deactivated = dto.is_active == Some(false);
     let will_lose_admin = dto.role_id.as_ref().is_some_and(|r| Some(r) != user.role_id.as_ref());
     if currently_active_admin && (will_be_deactivated || will_lose_admin) {
-        assert_another_active_admin_exists(&mut tx, id).await?;
+        assert_another_active_admin_exists(&mut btx, id).await?;
     }
 
     let mut username = user.username.clone();
     if let Some(new_name) = dto.username.filter(|n| *n != user.username) {
-        if find_by_username(&mut tx, &new_name).await?.is_some() {
-            return Err(AppError::Conflict(format!("User {new_name} already exists")));
-        }
+        username_free(&mut dtx, &mut btx, &new_name, Some(id)).await?;
         username = new_name;
     }
     let mut email = user.email.clone();
     if let Some(new_email) = dto.email {
         if let Some(e) = &new_email {
-            email_taken(&mut tx, e, Some(id)).await?;
+            email_free(&mut dtx, &mut btx, e, Some(id)).await?;
         }
         email = new_email.map(|e| e.trim().to_string());
     }
     let mut role_id = user.role_id.clone();
     if let Some(r) = dto.role_id {
-        roles::find_by_id(&mut tx, &r).await?;
+        roles::find_by_id(&mut btx, &r).await?;
         role_id = Some(r);
     }
     let is_active = dto.is_active.unwrap_or(user.is_active);
@@ -323,17 +342,25 @@ pub async fn update_user(db: &Db, id: &str, dto: UpdateUser) -> AppResult<User> 
         .bind(now_iso())
         .bind(id)
         .bind(&email)
-        .execute(&mut *tx)
+        .execute(&mut *btx)
         .await?;
     }
-    // D49: switching a user off also cancels their recovery key, so turning them on again
-    // later does not bring back a key that may have left with them.
-    if user.is_active && !is_active {
-        crate::recovery::revoke_in(&mut tx, id).await?;
-        crate::sessions::end_all_in(&mut tx, id).await?;
+    if let Some(person) = directory::find_by_id(&mut dtx, id).await? {
+        if person.username != username || person.email != email {
+            directory::set_names_in(&mut dtx, id, &username, email.as_deref()).await?;
+        }
     }
-    let updated = require(&mut tx, id).await?;
-    tx.commit().await?;
+    let updated = finish(dir, dtx, btx, id).await?;
+    // D49 / D52: switching a user off also cancels their recovery key (so turning them on again
+    // later does not bring back a key that may have left with them) and ends their sign-ins —
+    // once no company has them switched on any more (D95: another company's work goes on).
+    if user.is_active && !is_active {
+        let elsewhere = directory::memberships(dir, id).await?.iter().any(|m| m.active);
+        if !elsewhere {
+            directory::end_person(dir, Some(db), id).await?;
+            return require(&mut *db.read().acquire().await?, id).await;
+        }
+    }
     Ok(updated)
 }
 
@@ -351,24 +378,26 @@ async fn assert_another_active_admin_exists(conn: &mut SqliteConnection, exclude
     Ok(())
 }
 
-pub async fn reset_password(db: &Db, id: &str, new_password: &str) -> AppResult<User> {
+pub async fn reset_password(dir: &Directory, db: &Db, id: &str, new_password: &str) -> AppResult<User> {
     // Reference order: the user must exist before the password is hashed.
     {
         let mut conn = db.read().acquire().await?;
         require(&mut conn, id).await?;
     }
     let hash = hash_password(new_password).await?;
-    let mut tx = db.begin().await?;
-    require(&mut tx, id).await?;
-    set_password_hash_in(&mut tx, id, &hash).await?;
-    // D49: an administrator's reset cancels the user's recovery key (it may be why the reset
-    // was needed, e.g. a leaked printout); the user makes a new one under File.
-    crate::recovery::revoke_in(&mut tx, id).await?;
-    // D52: whoever was signed in as this user is signed out.
-    crate::sessions::end_all_in(&mut tx, id).await?;
-    let user = require(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(user)
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    require(&mut btx, id).await?;
+    directory::set_password_hash_in(&mut dtx, id, &hash).await?;
+    set_password_hash_in(&mut btx, id, &hash).await?;
+    for conn in [&mut dtx, &mut btx] {
+        // D49: an administrator's reset cancels the user's recovery key (it may be why the reset
+        // was needed, e.g. a leaked printout); the user makes a new one under File.
+        crate::recovery::revoke_in(conn, id).await?;
+        // D52: whoever was signed in as this user is signed out.
+        crate::sessions::end_all_in(conn, id).await?;
+    }
+    finish(dir, dtx, btx, id).await
 }
 
 pub(crate) async fn set_password_hash_in(conn: &mut SqliteConnection, id: &str, hash: &str) -> AppResult<()> {
@@ -382,105 +411,148 @@ pub(crate) async fn set_password_hash_in(conn: &mut SqliteConnection, id: &str, 
 }
 
 /// Replaces a legacy bcrypt hash with Argon2id after a successful login.
-pub async fn upgrade_password_hash(db: &Db, id: &str, password: &str) -> AppResult<()> {
+pub async fn upgrade_password_hash(dir: &Directory, db: &Db, id: &str, password: &str) -> AppResult<()> {
     let hash = hash_password(password).await?;
-    let mut tx = db.begin().await?;
-    set_password_hash_in(&mut tx, id, &hash).await?;
-    tx.commit().await?;
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    directory::set_password_hash_in(&mut dtx, id, &hash).await?;
+    set_password_hash_in(&mut btx, id, &hash).await?;
+    finish(dir, dtx, btx, id).await?;
     Ok(())
 }
 
-pub async fn reset_two_factor(db: &Db, id: &str) -> AppResult<User> {
-    let mut tx = db.begin().await?;
-    require(&mut tx, id).await?;
+pub async fn reset_two_factor(dir: &Directory, db: &Db, id: &str) -> AppResult<User> {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    require(&mut btx, id).await?;
     sqlx::query(
         r#"UPDATE "users" SET "isTwoFactorEnabled" = 0, "twoFactorSecret" = NULL, "updatedAt" = ?1 WHERE "id" = ?2"#,
     )
     .bind(now_iso())
     .bind(id)
-    .execute(&mut *tx)
+    .execute(&mut *btx)
     .await?;
+    directory::set_two_factor_secret_in(&mut dtx, id, None).await?;
+    directory::set_two_factor_enabled_in(&mut dtx, id, false).await?;
     // D52: sessions made with the old second factor end too.
-    crate::sessions::end_all_in(&mut tx, id).await?;
-    let user = require(&mut tx, id).await?;
-    tx.commit().await?;
-    Ok(user)
+    for conn in [&mut dtx, &mut btx] {
+        crate::sessions::end_all_in(conn, id).await?;
+    }
+    finish(dir, dtx, btx, id).await
 }
 
-pub async fn set_two_factor_secret(db: &Db, id: &str, secret: &str) -> AppResult<()> {
-    let mut tx = db.begin().await?;
+pub async fn set_two_factor_secret(dir: &Directory, db: &Db, id: &str, secret: &str) -> AppResult<()> {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    directory::set_two_factor_secret_in(&mut dtx, id, Some(secret)).await?;
     sqlx::query(r#"UPDATE "users" SET "twoFactorSecret" = ?1, "updatedAt" = ?2 WHERE "id" = ?3"#)
         .bind(secret)
         .bind(now_iso())
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *btx)
         .await?;
-    tx.commit().await?;
+    finish(dir, dtx, btx, id).await?;
     Ok(())
 }
 
-pub async fn enable_two_factor(db: &Db, id: &str) -> AppResult<()> {
-    let mut tx = db.begin().await?;
+pub async fn enable_two_factor(dir: &Directory, db: &Db, id: &str) -> AppResult<()> {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    directory::set_two_factor_enabled_in(&mut dtx, id, true).await?;
     sqlx::query(r#"UPDATE "users" SET "isTwoFactorEnabled" = 1, "updatedAt" = ?1 WHERE "id" = ?2"#)
         .bind(now_iso())
         .bind(id)
-        .execute(&mut *tx)
+        .execute(&mut *btx)
         .await?;
-    tx.commit().await?;
+    finish(dir, dtx, btx, id).await?;
     Ok(())
+}
+
+/// D95: gives a person who is already in the directory a user record in these books, with
+/// `role_id` and switched on; their sign-in details are copied from the directory.
+pub async fn add_member(dir: &Directory, db: &Db, person_id: &str, role_id: Option<&str>) -> AppResult<User> {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    let person = directory::require_in(&mut dtx, person_id).await?;
+    if find_by_id(&mut btx, person_id).await?.is_some() {
+        return Err(AppError::Conflict(format!("{} is already a user of this company", person.username)));
+    }
+    username_free(&mut dtx, &mut btx, &person.username, Some(person_id)).await?;
+    if let Some(e) = &person.email {
+        email_free(&mut dtx, &mut btx, e, Some(person_id)).await?;
+    }
+    if let Some(r) = role_id {
+        roles::find_by_id(&mut btx, r).await?;
+    }
+    insert(&mut btx, person_id, &person.username, person.email.as_deref(), &person.password_hash, role_id).await?;
+    finish(dir, dtx, btx, person_id).await
 }
 
 /// First-run admin (reference `AuthService.onModuleInit`): creates `username` with the Admin
 /// role unless that username already exists. Returns whether a user was created.
-pub async fn bootstrap_admin(db: &Db, username: &str, password: &str) -> AppResult<bool> {
-    if get_by_username(db, username).await?.is_some() {
+pub async fn bootstrap_admin(dir: &Directory, db: &Db, username: &str, password: &str) -> AppResult<bool> {
+    let in_directory = {
+        let mut conn = dir.read().acquire().await?;
+        directory::find_by_username(&mut conn, username).await?.is_some()
+    };
+    if in_directory || get_by_username(db, username).await?.is_some() {
         return Ok(false);
     }
     let hash = hash_password(password).await?;
-    let mut tx = db.begin().await?;
-    if find_by_username(&mut tx, username).await?.is_some() {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    if directory::find_by_username(&mut dtx, username).await?.is_some()
+        || find_by_username(&mut btx, username).await?.is_some()
+    {
         return Ok(false);
     }
-    let admin = roles::find_by_name(&mut tx, app_core::permissions::ADMIN_ROLE).await?;
-    insert(&mut tx, username, None, &hash, admin.as_ref().map(|r| r.id.as_str())).await?;
-    tx.commit().await?;
+    let admin = roles::find_by_name(&mut btx, app_core::permissions::ADMIN_ROLE).await?;
+    let id = new_id();
+    directory::insert_in(&mut dtx, &id, username, None, &hash).await?;
+    insert(&mut btx, &id, username, None, &hash, admin.as_ref().map(|r| r.id.as_str())).await?;
+    finish(dir, dtx, btx, &id).await?;
     Ok(true)
 }
 
+/// Whether these books have any users (D20: a fresh install gets the default chart).
 pub async fn any_users(db: &Db) -> AppResult<bool> {
     let n: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "users""#).fetch_one(db.read()).await?;
     Ok(n > 0)
 }
 
-/// First-run setup (D17): creates the first user with the Admin role, but only while the
-/// database has no users at all. The check and the insert share the writer transaction, so two
-/// simultaneous requests cannot both succeed. Returns the new user, or `None` if users exist.
+/// First-run setup (D17): creates the first user with the Admin role, but only while nobody
+/// exists yet, in the directory or the books. The checks and the inserts share the writer
+/// transactions, so two simultaneous requests cannot both succeed. Returns the new user, or
+/// `None` if someone exists.
 pub async fn create_first_admin(
+    dir: &Directory,
     db: &Db,
     username: &str,
     email: Option<&str>,
     password: &str,
 ) -> AppResult<Option<User>> {
-    if any_users(db).await? {
+    if directory::any_people(dir).await? || any_users(db).await? {
         return Ok(None);
     }
     let hash = hash_password(password).await?;
-    let mut tx = db.begin().await?;
-    let n: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "users""#).fetch_one(&mut *tx).await?;
-    if n > 0 {
+    let mut dtx = dir.begin().await?;
+    let mut btx = db.begin().await?;
+    let people: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "people""#).fetch_one(&mut *dtx).await?;
+    let users: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "users""#).fetch_one(&mut *btx).await?;
+    if people > 0 || users > 0 {
         return Ok(None);
     }
-    let admin = roles::find_by_name(&mut tx, app_core::permissions::ADMIN_ROLE)
+    let admin = roles::find_by_name(&mut btx, app_core::permissions::ADMIN_ROLE)
         .await?
         .ok_or_else(|| AppError::internal("Admin role missing"))?;
     let username = match (username.trim(), email) {
-        ("", Some(e)) => username_from_email(&mut tx, e).await?,
+        ("", Some(e)) => directory::username_from_email(&mut dtx, e).await?,
         (name, _) => name.to_string(),
     };
-    let id = insert(&mut tx, &username, email, &hash, Some(admin.id.as_str())).await?;
-    let user = require(&mut tx, &id).await?;
-    tx.commit().await?;
-    Ok(Some(user))
+    let id = new_id();
+    directory::insert_in(&mut dtx, &id, &username, email, &hash).await?;
+    insert(&mut btx, &id, &username, email, &hash, Some(admin.id.as_str())).await?;
+    finish(dir, dtx, btx, &id).await.map(Some)
 }
 
 #[cfg(test)]

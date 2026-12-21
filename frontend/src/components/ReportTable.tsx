@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
-import { money } from '../lib/money';
+import { moneyAcct } from '../lib/money';
 
 interface AccountRef { id: string; code: string; name: string }
 
@@ -9,6 +9,12 @@ interface AccountRef { id: string; code: string; name: string }
  * D23: an account name in a report opens that account's lines for the same dates. Without the
  * `ledger` permission it stays plain text.
  */
+/**
+ * The amount the exports read from a cell, always with two decimals ("9106.00", "-51.00"): a
+ * whole amount given as "9106" was taken for text and lost its number format in Excel and PDF.
+ */
+const plain = (v: number) => (Number(v) || 0).toFixed(2);
+
 export function AccountLink({ account, dateFrom, dateTo }: { account: AccountRef; dateFrom?: string; dateTo?: string }) {
   const { hasPermission } = useAuth();
   const label = `${account.code} ${account.name}`;
@@ -65,9 +71,9 @@ export function ReportTable({ title, rows, amountHeader = 'Amount', compareHeade
           return (
             <tr key={r.key} className={r.grand ? 'total grand' : r.total ? 'total' : ''}>
               <td>{r.label}</td>
-              <td className={`num ${r.amount < 0 ? 'neg' : ''}`}>{money(r.amount)}</td>
-              {compareHeader && <td className={`num ${(r.compare ?? 0) < 0 ? 'neg' : ''}`}>{money(r.compare ?? 0)}</td>}
-              {compareHeader && <td className={`num ${change < 0 ? 'neg' : ''}`}>{money(change)}</td>}
+              <td className={`num ${r.amount < 0 ? 'neg' : ''}`} data-value={plain(r.amount)}>{moneyAcct(r.amount)}</td>
+              {compareHeader && <td className={`num ${(r.compare ?? 0) < 0 ? 'neg' : ''}`} data-value={plain(r.compare ?? 0)}>{moneyAcct(r.compare ?? 0)}</td>}
+              {compareHeader && <td className={`num ${change < 0 ? 'neg' : ''}`} data-value={plain(change)}>{moneyAcct(change)}</td>}
             </tr>
           );
         })}

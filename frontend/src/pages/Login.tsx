@@ -4,6 +4,7 @@ import AuthShell, { PasswordInput } from '../components/AuthShell';
 import { useAuth } from '../contexts/AuthContext';
 import api from '../api/client';
 import { signInError } from '../lib/signInError';
+import { landingAfterSignIn } from '../lib/companies';
 
 export default function Login() {
   const location = useLocation();
@@ -31,7 +32,7 @@ export default function Login() {
       if (result.accessToken) {
         // No two-factor sign-in for this user: signed in with the password.
         completeAuth(result.accessToken);
-        navigate('/');
+        navigate(await landingAfterSignIn());
       } else if (result.isNewUser) {
         navigate('/2fa/setup');
       } else if (result.requiresTwoFactor) {

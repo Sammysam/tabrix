@@ -2,12 +2,11 @@
 //! the ledger; see `ledger::reconciliation` for the rules.
 
 use crate::body::JsonBody;
-use crate::extract::{perm, Authorized};
-use crate::state::AppState;
+use crate::extract::{perm, Authorized, Books};
 use crate::validate::{self, Rule, Validator};
 use app_core::money::Money;
 use app_core::{AppError, AppResult};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
 use ledger::reconciliation as rec;
@@ -16,7 +15,7 @@ use serde_json::Value;
 type Pairs = Query<Vec<(String, String)>>;
 
 /// `GET /api/reconciliations?accountId=…`: the account's reconciliations, newest first.
-pub async fn list(State(s): State<AppState>, _a: Authorized<perm::Ledger>, Query(p): Pairs) -> AppResult<Json<Value>> {
+pub async fn list(Books(s): Books, _a: Authorized<perm::Ledger>, Query(p): Pairs) -> AppResult<Json<Value>> {
     let mut v = Validator::new(validate::query_map(p));
     v.field("accountId", false, &[Rule::IsUuid]);
     let q = v.finish()?;
@@ -28,7 +27,7 @@ pub async fn list(State(s): State<AppState>, _a: Authorized<perm::Ledger>, Query
 
 /// `POST /api/reconciliations` `{accountId, statementDate, statementBalance}`.
 pub async fn start(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::LedgerPost>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -45,18 +44,14 @@ pub async fn start(
     Ok((StatusCode::CREATED, Json(ws.to_json())))
 }
 
-pub async fn get(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Ledger>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn get(Books(s): Books, _a: Authorized<perm::Ledger>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     let mut conn = s.db.read().acquire().await?;
     Ok(Json(rec::workspace(&mut conn, &id).await?.to_json()))
 }
 
 /// `PUT /api/reconciliations/:id/lines` `{lineIds: [...]}`: the ticked lines, all of them.
 pub async fn set_lines(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::LedgerPost>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -76,23 +71,19 @@ pub async fn set_lines(
 }
 
 pub async fn complete(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::LedgerPost>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
     Ok(Json(rec::complete(&s.db, &id, Some(&a.user().id)).await?.to_json()))
 }
 
-pub async fn undo(
-    State(s): State<AppState>,
-    _a: Authorized<perm::LedgerPost>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn undo(Books(s): Books, _a: Authorized<perm::LedgerPost>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     Ok(Json(rec::undo(&s.db, &id).await?.to_json()))
 }
 
 pub async fn discard(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::LedgerPost>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {

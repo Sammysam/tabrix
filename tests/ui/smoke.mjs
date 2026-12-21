@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
-import { mkdirSync, writeFileSync, mkdtempSync, readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, mkdtempSync, readdirSync, statSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -202,6 +202,8 @@ try {
     const keyDir = join(SHOTS, 'downloads');
     mkdirSync(keyDir, { recursive: true });
     await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: keyDir });
+    // A key file left by an earlier run would be found at once and read before this one replaces it.
+    rmSync(join(keyDir, 'Tabrix recovery key - admin@example.com.txt'), { force: true });
     await clickText('Save as file');
     await waitFor(`document.body.innerText.includes('Saved in your Downloads folder')`, 'saved message');
     const keyFile = join(keyDir, 'Tabrix recovery key - admin@example.com.txt');
@@ -479,10 +481,17 @@ try {
       if ((${all} || el.required) && !el.value) { set.call(el, ${JSON.stringify(value)}); el.dispatchEvent(new Event('input', { bubbles: true })); }
     }
     return true; })()`);
-  const rowAction = (rowText, label) => evaluate(`(() => {
+  const rowAction = (rowText, label) => evaluate(`(async () => {
     const row = [...document.querySelectorAll('tr')].find((tr) => tr.innerText.includes(${JSON.stringify(rowText)}));
     if (!row) throw new Error('no row ' + ${JSON.stringify(rowText)});
-    const b = [...row.querySelectorAll('button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)});
+    let b = [...row.querySelectorAll('button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)});
+    // Actions such as Delete, Void and Statement sit behind the row's ⋮ menu.
+    const dots = b ? null : row.querySelector('button[aria-label=Actions]');
+    if (dots) {
+      dots.click();
+      await new Promise((r) => setTimeout(r, 150));
+      b = [...document.querySelectorAll('.action-menu [role=menuitem]')].find((x) => x.textContent.trim() === ${JSON.stringify(label)});
+    }
     if (!b) throw new Error('no button ' + ${JSON.stringify(label)}); b.click(); return true; })()`);
 
   await check('Seeding again adds nothing twice (D10, D20)', async () => {
@@ -580,7 +589,7 @@ try {
     await clickText('Save Bill');
     await waitFor(`document.body.innerText.includes('BILL-000001')`, 'bill row');
     await rowAction('BILL-000001', 'Post');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('BILL-000001') && tr.innerText.includes('POSTED'))`, 'bill posted');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('BILL-000001') && /posted|unpaid|overdue/i.test(tr.innerText))`, 'bill posted');
     await shot('15-bills');
   });
 
@@ -630,7 +639,7 @@ try {
     await clickText('Save');
     await waitFor(`document.body.innerText.includes('EXP-000001')`, 'expense row');
     await rowAction('EXP-000001', 'Post');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('EXP-000001') && tr.innerText.includes('POSTED'))`, 'expense posted');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes('EXP-000001') && /posted|unpaid|overdue/i.test(tr.innerText))`, 'expense posted');
   });
 
   await check('Trial balance still balances after the day\'s work', async () => {
@@ -902,6 +911,8 @@ try {
     await evaluate(`document.getElementById('pw-save').click()`);
     await waitFor(`document.getElementById('pw-msg').textContent.includes('Backup password saved')`, 'password saved');
     const folder = join(SHOTS, 'backups');
+    // Copies left by an earlier run would be counted with this one.
+    rmSync(folder, { recursive: true, force: true });
     await type('#bk-folder', folder);
     await evaluate(`document.getElementById('bk-run').click()`);
     await waitFor(`document.getElementById('bk-msg').textContent.includes('Backup written and verified')`, 'backup written', 60000);
@@ -1174,7 +1185,7 @@ try {
     if (!bill) throw new Error('bill saved without its payable account');
     await go('/bills');
     await rowAction(bill.billNumber, 'Post');
-    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${JSON.stringify(bill.billNumber)}) && tr.innerText.includes('POSTED'))`, 'bill posted');
+    await waitFor(`[...document.querySelectorAll('tr')].some((tr) => tr.innerText.includes(${JSON.stringify(bill.billNumber)}) && /posted|unpaid|overdue/i.test(tr.innerText))`, 'bill posted');
     const owed = (await api('GET', '/api/ledger/trial-balance')).body.find((r) => r.account.code === '2510');
     if (!owed || owed.balance !== 23337.13) throw new Error('telephone payable ' + JSON.stringify(owed && owed.balance));
 

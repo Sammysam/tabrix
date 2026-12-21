@@ -1,20 +1,9 @@
 //! D61: makes the DRAFT invoices of recurring schedules — a few seconds after start-up, then
-//! every hour while the app runs — and writes what it made (or could not make) to the
-//! activity log.
+//! every hour while the app runs, for every company (`crate::jobs`) — and writes what it made
+//! (or could not make) to that company's activity log.
 
 use app_core::time::today_local;
 use database::Db;
-use std::time::Duration;
-
-pub fn spawn(db: Db) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        loop {
-            run_and_record(&db).await;
-            tokio::time::sleep(Duration::from_secs(3600)).await;
-        }
-    })
-}
 
 /// One run: every schedule that has come due. Failures are logged, never raised.
 pub async fn run_and_record(db: &Db) {

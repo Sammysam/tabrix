@@ -4,6 +4,8 @@ import PageHeader from './PageHeader';
 import SaveReportButton from './SaveReportButton';
 import { money } from '../lib/money';
 import { fmtDate } from '../lib/region';
+import { BarChart } from './Charts';
+import { CHART } from '../lib/charts';
 
 const BUCKETS = [
   { key: 'current', label: 'Current' },
@@ -37,6 +39,18 @@ export default function AgingReport({ kind }: { kind: 'ar' | 'ap' }) {
       />
       {data && (
         <div className="space-y-3">
+          {Number(data.grandTotal) !== 0 && (
+            <section className="bg-white border border-[#e0e0e0] rounded-md p-3 max-w-3xl" data-testid="aging-chart">
+              <h2 className="text-sm font-semibold text-[#1b1b1b] mb-2">{kind === 'ar' ? 'What customers owe, by age' : 'What you owe vendors, by age'}</h2>
+              <BarChart
+                label={kind === 'ar' ? 'Receivables by age' : 'Payables by age'}
+                height={150}
+                categories={BUCKETS.map((b) => b.label)}
+                series={[{ name: 'Outstanding', color: CHART.ageing[0], colors: CHART.ageing, values: BUCKETS.map((b) => Number(bucket(b.key).total)) }]}
+                extra={(i) => { const n = bucket(BUCKETS[i].key).items.length; return [`${n} ${doc.toLowerCase()}${n === 1 ? '' : 's'}`]; }}
+              />
+            </section>
+          )}
           <table className="report-table max-w-3xl">
             <thead>
               <tr>

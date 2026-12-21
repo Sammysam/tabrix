@@ -9,6 +9,7 @@ import FirstRunSetup from './pages/FirstRunSetup';
 import ForgotPassword from './pages/ForgotPassword';
 import RecoveryKey from './pages/RecoveryKey';
 import CompanySetup from './pages/CompanySetup';
+import ChooseCompany from './pages/ChooseCompany';
 import TwoFactorVerify from './pages/TwoFactorVerify';
 import Dashboard from './pages/Dashboard';
 import Accounts from './pages/Accounts';
@@ -28,6 +29,7 @@ import Bills from './pages/Bills';
 import Expenses from './pages/Expenses';
 import Payments from './pages/Payments';
 import CustomerStatement from './pages/CustomerStatement';
+import PartyPage from './pages/PartyPage';
 import AccountActivity from './pages/AccountActivity';
 import TransactionDetail from './pages/TransactionDetail';
 import CreditNotes from './pages/CreditNotes';
@@ -64,6 +66,8 @@ export default function App() {
           <Route path="/2fa/setup"  element={<TwoFactorSetup />} />
           <Route path="/2fa/verify" element={<TwoFactorVerify />} />
           <Route path="/company-setup" element={<ProtectedRoute permission="settings"><CompanySetup /></ProtectedRoute>} />
+          {/* D95: someone in several companies picks one after signing in. */}
+          <Route path="/choose-company" element={<ProtectedRoute><ChooseCompany /></ProtectedRoute>} />
 
           {/* Protected app routes */}
           <Route path="/*" element={
@@ -75,6 +79,8 @@ export default function App() {
                   <Route path="/accounts"                 element={<Accounts />} />
                   <Route path="/customers"                element={<ProtectedRoute permission="customers"><Customers /></ProtectedRoute>} />
                   <Route path="/vendors"                  element={<ProtectedRoute permission="vendors"><Vendors /></ProtectedRoute>} />
+                  <Route path="/customers/:id"            element={<ProtectedRoute permission="customers"><PartyPage kind="customer" /></ProtectedRoute>} />
+                  <Route path="/vendors/:id"              element={<ProtectedRoute permission="vendors"><PartyPage kind="vendor" /></ProtectedRoute>} />
                   <Route path="/employees" element={
                     <ProtectedRoute permission="employees"><Employees /></ProtectedRoute>
                   } />

@@ -15,6 +15,8 @@ import { useTaxCodes } from '../lib/taxes';
 import { toast } from '../lib/toast';
 import { askConfirm } from '../lib/confirm';
 import { fmtDate } from '../lib/region';
+import SummaryCards, { readAllPages, type SummaryCard } from '../components/SummaryCards';
+import { money } from '../lib/money';
 
 /**
  * D60: estimates / quotes. Edited on the same sheet as an invoice (lines, discounts, tax,
@@ -31,6 +33,7 @@ interface Estimate {
   expiryDate?: string | null;
   totalAmount: number | string;
   currency?: string | null;
+  exchangeRate?: number | string | null;
   status: string;
   invoiceNumber?: string | null;
   createdById?: string;
@@ -53,6 +56,8 @@ export default function Estimates() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [cards, setCards] = useState<SummaryCard[] | null>(null);
   const limit = 10;
   const [customers, setCustomers] = useState<Row[]>([]);
   const [accounts, setAccounts] = useState<Row[]>([]);
@@ -72,10 +77,29 @@ export default function Estimates() {
         setTotal(r.data.total);
         setTotalPages(r.data.totalPages);
       })
-      .catch((err) => toast(errMsg(err, 'Could not load the estimates'), 'error'));
+      .catch((err) => toast(errMsg(err, 'Could not load the estimates'), 'error'))
+      .finally(() => setLoaded(true));
+
+  /** Open, accepted and expired quotes over every page, in the home currency. */
+  const loadSummary = () =>
+    readAllPages<Estimate>('/estimates').then((all) => {
+      const home = (e: Estimate) => Number(e.totalAmount) * (e.currency ? Number(e.exchangeRate ?? 1) || 1 : 1);
+      const open = all.filter((e) => e.status === 'DRAFT' || e.status === 'SENT');
+      const accepted = all.filter((e) => e.status === 'ACCEPTED');
+      const lapsed = open.filter((e) => e.expiryDate && e.expiryDate < today());
+      const n = (k: number) => `${k} quote${k === 1 ? '' : 's'}`;
+      const sum = (l: Estimate[]) => money(l.reduce((t, e) => t + home(e), 0));
+      setCards([
+        { label: 'Open · draft or sent', value: sum(open), note: n(open.length), onClick: () => setFilters({ ...emptyFilters, status: 'SENT' }), title: 'Show sent estimates' },
+        { label: 'Accepted · not invoiced yet', value: sum(accepted), note: accepted.length ? `${n(accepted.length)} — turn into invoices` : 'Nothing waiting', tone: accepted.length ? undefined : 'good', onClick: () => setFilters({ ...emptyFilters, status: 'ACCEPTED' }), title: 'Show accepted estimates' },
+        { label: 'Expired', value: String(lapsed.length), note: lapsed.length ? 'Past their valid-until date' : 'None expired', tone: lapsed.length ? 'bad' : 'good' },
+      ]);
+    }).catch(() => setCards([]));
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [page]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { loadSummary(); }, [rows]);
   useEffect(() => {
     if (firstRun.current) { firstRun.current = false; return; }
     const t = setTimeout(() => { setPage(1); load(1, filters); }, 300);
@@ -96,13 +120,14 @@ export default function Estimates() {
   const save = async (payload: SheetPayload) => {
     if (editing) {
       await api.put(`/estimates/${editing.id}`, payload);
-      toast(`${editing.estimateNumber} saved`);
+      const id = editing.id;
+      toast(`${editing.estimateNumber} saved`, 'success', [{ label: 'View', onClick: () => preview(id) }]);
       closeForm();
       load();
       return;
     }
     const { data } = await api.post('/estimates', payload);
-    toast(`${data.estimateNumber} saved`);
+    toast(`${data.estimateNumber} saved`, 'success', [{ label: 'View', onClick: () => preview(data.id) }]);
     closeForm();
     setPage(1);
     load(1);
@@ -212,7 +237,12 @@ export default function Estimates() {
             </div>
           </div>
 
-          <Table data={rows} columns={[
+          {cards?.length !== 0 && <SummaryCards cards={cards} testId="estimate-summary" />}
+          <Table data={rows} loading={!loaded}
+            empty={filters.q || filters.status
+              ? { title: 'No estimates match these filters', text: 'Clear the search or status to see every estimate.' }
+              : { title: 'No estimates yet', text: 'Send a customer a quote. When they accept it, turn it into an invoice with one click.', action: { label: '+ New Estimate', onClick: openNew } }}
+            columns={[
             { header: '#', accessor: 'estimateNumber' },
             { header: 'Customer', accessor: (r) => r.customer?.name || r.billToName || '—' },
             { header: 'Date', accessor: 'date' },

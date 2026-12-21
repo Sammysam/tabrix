@@ -9,11 +9,10 @@
 //! U5b state income tax: `GET /payroll/us/state-taxes`, `PUT|DELETE /payroll/us/state-taxes/:state`.
 
 use crate::body::JsonBody;
-use crate::extract::{parse_uuid, perm, Authorized};
-use crate::state::AppState;
+use crate::extract::{parse_uuid, perm, Authorized, Books};
 use crate::validate::us_payroll as dto;
 use app_core::AppResult;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::Json;
 use employees::Actor;
@@ -21,30 +20,22 @@ use payroll::{us_reports, us_runs, us_setup, us_state};
 use serde_json::Value;
 use std::collections::HashMap;
 
-pub async fn settings_get(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+pub async fn settings_get(Books(s): Books, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
     Ok(Json(us_setup::get_settings(&s.db).await?))
 }
 
-pub async fn settings_update(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    body: JsonBody,
-) -> AppResult<Json<Value>> {
+pub async fn settings_update(Books(s): Books, _a: Authorized<perm::Payroll>, body: JsonBody) -> AppResult<Json<Value>> {
     let patch = dto::settings(body.object())?;
     Ok(Json(us_setup::update_settings(&s.db, patch).await?))
 }
 
-pub async fn tax_get(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn tax_get(Books(s): Books, _a: Authorized<perm::Payroll>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     parse_uuid(&id)?;
     Ok(Json(us_setup::get_tax(&s.db, &id).await?))
 }
 
 pub async fn tax_put(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -55,7 +46,7 @@ pub async fn tax_put(
 }
 
 pub async fn preview(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -71,26 +62,22 @@ fn actor(a: &Authorized<perm::Payroll>) -> Actor {
     Actor { id: Some(a.user().id.clone()), username: Some(a.user().username.clone()) }
 }
 
-pub async fn runs(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Vec<Value>>> {
+pub async fn runs(Books(s): Books, _a: Authorized<perm::Payroll>) -> AppResult<Json<Vec<Value>>> {
     Ok(Json(us_runs::find_all(&s.db).await?))
 }
 
-pub async fn run_create(State(s): State<AppState>, a: Authorized<perm::Payroll>, body: JsonBody) -> Created {
+pub async fn run_create(Books(s): Books, a: Authorized<perm::Payroll>, body: JsonBody) -> Created {
     let n = dto::create_run(body.object())?;
     Ok((StatusCode::CREATED, Json(us_runs::create(&s.db, n, &actor(&a)).await?)))
 }
 
-pub async fn run_get(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn run_get(Books(s): Books, _a: Authorized<perm::Payroll>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     parse_uuid(&id)?;
     Ok(Json(us_runs::find_one(&s.db, &id).await?))
 }
 
 pub async fn run_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -100,7 +87,7 @@ pub async fn run_remove(
 }
 
 pub async fn line_add(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -111,7 +98,7 @@ pub async fn line_add(
 }
 
 pub async fn line_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path((id, line_id)): Path<(String, String)>,
     body: JsonBody,
@@ -123,7 +110,7 @@ pub async fn line_update(
 }
 
 pub async fn line_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path((id, line_id)): Path<(String, String)>,
 ) -> AppResult<Json<Value>> {
@@ -132,13 +119,13 @@ pub async fn line_remove(
     Ok(Json(us_runs::remove_line(&s.db, &id, &line_id).await?))
 }
 
-pub async fn run_post(State(s): State<AppState>, _a: Authorized<perm::Payroll>, Path(id): Path<String>) -> Created {
+pub async fn run_post(Books(s): Books, _a: Authorized<perm::Payroll>, Path(id): Path<String>) -> Created {
     parse_uuid(&id)?;
     Ok((StatusCode::CREATED, Json(us_runs::post(&s.db, &id).await?)))
 }
 
 pub async fn run_pay(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -149,7 +136,7 @@ pub async fn run_pay(
 }
 
 pub async fn run_remit(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -159,7 +146,7 @@ pub async fn run_remit(
     Ok((StatusCode::CREATED, Json(us_runs::remit(&s.db, &id, r, &actor(&a)).await?)))
 }
 
-pub async fn run_void(State(s): State<AppState>, _a: Authorized<perm::Payroll>, Path(id): Path<String>) -> Created {
+pub async fn run_void(Books(s): Books, _a: Authorized<perm::Payroll>, Path(id): Path<String>) -> Created {
     parse_uuid(&id)?;
     Ok((StatusCode::CREATED, Json(us_runs::void(&s.db, &id).await?)))
 }
@@ -168,21 +155,13 @@ pub async fn run_void(State(s): State<AppState>, _a: Authorized<perm::Payroll>, 
 
 type Params = Query<HashMap<String, String>>;
 
-pub async fn report_941(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    Query(q): Params,
-) -> AppResult<Json<Value>> {
+pub async fn report_941(Books(s): Books, _a: Authorized<perm::Payroll>, Query(q): Params) -> AppResult<Json<Value>> {
     let (year, quarter) = dto::report_period(&q, true)?;
     Ok(Json(us_reports::form_941(&s.db, year, quarter).await?))
 }
 
 /// D70: one state's quarter (withholding return, unemployment wage report, leave, local).
-pub async fn report_state(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    Query(q): Params,
-) -> AppResult<Json<Value>> {
+pub async fn report_state(Books(s): Books, _a: Authorized<perm::Payroll>, Query(q): Params) -> AppResult<Json<Value>> {
     let (year, quarter) = dto::report_period(&q, true)?;
     let state = q.get("state").map(String::as_str).unwrap_or_default();
     Ok(Json(us_reports::state_quarter(&s.db, state, year, quarter).await?))
@@ -190,7 +169,7 @@ pub async fn report_state(
 
 /// D70: one state's annual reconciliation.
 pub async fn report_state_annual(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Query(q): Params,
 ) -> AppResult<Json<Value>> {
@@ -199,27 +178,19 @@ pub async fn report_state_annual(
     Ok(Json(us_reports::state_annual(&s.db, state, year).await?))
 }
 
-pub async fn report_940(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    Query(q): Params,
-) -> AppResult<Json<Value>> {
+pub async fn report_940(Books(s): Books, _a: Authorized<perm::Payroll>, Query(q): Params) -> AppResult<Json<Value>> {
     let (year, _) = dto::report_period(&q, false)?;
     Ok(Json(us_reports::form_940(&s.db, year).await?))
 }
 
-pub async fn report_w2(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Payroll>,
-    Query(q): Params,
-) -> AppResult<Json<Value>> {
+pub async fn report_w2(Books(s): Books, _a: Authorized<perm::Payroll>, Query(q): Params) -> AppResult<Json<Value>> {
     let (year, _) = dto::report_period(&q, false)?;
     Ok(Json(us_reports::w2(&s.db, year).await?))
 }
 
 // ─── States the company is registered in, reciprocity (D63) ─────────────────
 
-pub async fn states(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+pub async fn states(Books(s): Books, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
     Ok(Json(payroll::us_states::overview(&s.db).await?))
 }
 
@@ -235,12 +206,12 @@ pub async fn unemployment_defaults(_a: Authorized<perm::Payroll>) -> AppResult<J
 
 /// D85: the US payroll notice, who accepted it per year, the company's confirmations and the
 /// built-in figures marked unverified.
-pub async fn safeguards(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+pub async fn safeguards(Books(s): Books, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
     Ok(Json(payroll::us_safeguards::status(&s.db).await?))
 }
 
 /// D85: `POST /payroll/us/acknowledgement/{year}` — an Administrator accepts the notice for a year.
-pub async fn acknowledge(State(s): State<AppState>, a: Authorized<perm::Payroll>, Path(year): Path<String>) -> Created {
+pub async fn acknowledge(Books(s): Books, a: Authorized<perm::Payroll>, Path(year): Path<String>) -> Created {
     if !a.user().is_admin() {
         return Err(app_core::AppError::Forbidden("Only an administrator can accept the US payroll notice".into()));
     }
@@ -253,7 +224,7 @@ pub async fn acknowledge(State(s): State<AppState>, a: Authorized<perm::Payroll>
 /// company's own notice (`kind` suta = a state's unemployment rate and wage base, local = a
 /// locality's rates).
 pub async fn confirm(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Payroll>,
     Path((kind, code, year)): Path<(String, String, String)>,
 ) -> Created {
@@ -265,12 +236,12 @@ pub async fn confirm(
 }
 
 /// D69: the company's localities and the built-in ones it can add.
-pub async fn localities(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+pub async fn localities(Books(s): Books, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
     Ok(Json(payroll::us_local::overview(&s.db).await?))
 }
 
 pub async fn locality_put(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(code): Path<String>,
     body: JsonBody,
@@ -280,7 +251,7 @@ pub async fn locality_put(
 }
 
 pub async fn locality_delete(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(code): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -289,7 +260,7 @@ pub async fn locality_delete(
 }
 
 pub async fn state_put(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(state): Path<String>,
     body: JsonBody,
@@ -300,7 +271,7 @@ pub async fn state_put(
 }
 
 pub async fn state_delete(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(state): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -310,7 +281,7 @@ pub async fn state_delete(
 }
 
 pub async fn reciprocity_add(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -320,7 +291,7 @@ pub async fn reciprocity_add(
 }
 
 pub async fn reciprocity_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path((work, resident)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
@@ -331,12 +302,12 @@ pub async fn reciprocity_remove(
 
 // ─── State income tax rules ─────────────────────────────────────────────────
 
-pub async fn state_taxes(State(s): State<AppState>, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
+pub async fn state_taxes(Books(s): Books, _a: Authorized<perm::Payroll>) -> AppResult<Json<Value>> {
     Ok(Json(us_state::list_rules(&s.db).await?))
 }
 
 pub async fn state_tax_put(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(state): Path<String>,
     body: JsonBody,
@@ -347,7 +318,7 @@ pub async fn state_tax_put(
 }
 
 pub async fn state_tax_delete(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(state): Path<String>,
 ) -> AppResult<StatusCode> {
@@ -358,7 +329,7 @@ pub async fn state_tax_delete(
 
 /// D83: `GET /payroll/us/prior?year` — payroll paid before Tabrix in a year.
 pub async fn prior_list(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Query(q): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Value>> {
@@ -371,7 +342,7 @@ pub async fn prior_list(
 
 /// D83: `POST /payroll/us/prior` (201).
 pub async fn prior_create(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -381,7 +352,7 @@ pub async fn prior_create(
 
 /// D83: `PUT /payroll/us/prior/:id` (the whole row; figures left out are worked out again).
 pub async fn prior_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -393,7 +364,7 @@ pub async fn prior_update(
 
 /// D83: `DELETE /payroll/us/prior/:id` (204).
 pub async fn prior_delete(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
 ) -> AppResult<StatusCode> {

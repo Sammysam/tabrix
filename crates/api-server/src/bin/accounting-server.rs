@@ -93,7 +93,8 @@ async fn run_backup(config: &AppConfig, folder: &str) -> anyhow::Result<()> {
         backup::keys::load(&config.secrets_dir())?.context("set a backup password first (set-backup-password)")?;
     let _lock = api_server::server::lock_data_dir(&config.data_dir)?;
     let db = database::Db::open(&config.database_path()).await?;
-    let result = backup::create_backup(&db, &config.data_dir, std::path::Path::new(folder), &kek).await;
+    let company = backup::Company::installation(&config.data_dir);
+    let result = backup::create_backup(&db, &company, std::path::Path::new(folder), &kek).await;
     db.close().await;
     backup::schedule::record(&config.data_dir, &result.as_ref().map(Clone::clone).map_err(ToString::to_string));
     let info = result?;
@@ -135,13 +136,13 @@ async fn restore(config: &AppConfig, file: &str) -> anyhow::Result<()> {
     let answer = match std::env::var("ACCOUNTING_RESTORE_CONFIRM") {
         Ok(v) => v,
         Err(_) => {
-            read_line(&format!("This replaces all data in {}. Type RESTORE to continue:", config.data_dir.display()))?
+            read_line(&format!("This replaces the books of the first company in {} (other companies are not touched). Type RESTORE to continue:", config.data_dir.display()))?
         }
     };
     if answer.trim() != "RESTORE" {
         bail!("restore cancelled");
     }
-    let m = backup::stage_restore(path, &key, &config.data_dir).await?;
+    let m = backup::stage_restore(path, &key, &backup::Company::installation(&config.data_dir)).await?;
     let previous = backup::apply_pending_restore(&config.data_dir)?;
     eprintln!("Restored the backup made {}.", m.created_at);
     for (table, n) in &m.counts {
@@ -203,7 +204,10 @@ async fn create_admin(config: &AppConfig, username: &str) -> anyhow::Result<()> 
     }
     let db = database::Db::open(&config.database_path()).await?;
     api_server::seed_fresh_install(&db).await?;
-    let created = auth::users::bootstrap_admin(&db, username, &password).await?;
+    let files = api_server::server::open_file_store(config)?;
+    let (directory, _) = api_server::server::open_companies(config, &db, &files).await?;
+    let created = auth::users::bootstrap_admin(&directory, &db, username, &password).await?;
+    directory.close().await;
     db.close().await;
     if created {
         eprintln!("Admin user {username} created. Two-factor setup happens at first login.");

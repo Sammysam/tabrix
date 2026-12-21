@@ -11,13 +11,6 @@
 
 use serde_json::{Number, Value};
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-/// D29: the company's currency has no minor unit (yen, won, …). Amounts are still held in
-/// hundredths, but every amount the books work out — line totals, tax, conversions — is
-/// rounded to a whole unit, and amounts typed in must be whole. Set from the company's currency
-/// at start-up and whenever it changes.
-static WHOLE_UNITS: AtomicBool = AtomicBool::new(false);
 
 /// ISO 4217 currencies whose minor unit is 0.
 const ZERO_DECIMAL: &[&str] =
@@ -25,23 +18,63 @@ const ZERO_DECIMAL: &[&str] =
 /// ISO 4217 currencies with three decimals: amounts in hundredths cannot hold them.
 pub const THREE_DECIMAL: &[&str] = &["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"];
 
-/// Switches whole-unit rounding on or off for the company's currency code.
-pub fn set_currency(code: &str) {
-    WHOLE_UNITS.store(ZERO_DECIMAL.contains(&code.trim().to_ascii_uppercase().as_str()), Ordering::Relaxed);
+/// D29 / D95: how a company's amounts are rounded. Amounts are always held in hundredths, but
+/// when the company's currency has no minor unit (yen, won, …) every amount the books work out
+/// — line totals, tax, conversions — is rounded to a whole unit, and amounts typed in must be
+/// whole. Each company has its own: the accounting code receives it from that company's books
+/// (`operations::fx::rounding`), never from a setting shared by the whole program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rounding {
+    whole_units: bool,
 }
 
-/// True when the company's currency has no decimals.
-pub fn whole_units() -> bool {
-    WHOLE_UNITS.load(Ordering::Relaxed)
-}
+impl Rounding {
+    /// To the cent (a currency with two decimals).
+    pub const CENTS: Rounding = Rounding { whole_units: false };
+    /// To a whole unit (a currency without decimals).
+    pub const WHOLE_UNITS: Rounding = Rounding { whole_units: true };
 
-/// The cents a rounded amount must be a multiple of: 100 for a currency without decimals.
-pub fn rounding_step() -> i64 {
-    if whole_units() {
-        100
-    } else {
-        1
+    /// The rounding of currency `code` (blank or unknown: to the cent).
+    pub fn for_currency(code: &str) -> Rounding {
+        Rounding { whole_units: ZERO_DECIMAL.contains(&code.trim().to_ascii_uppercase().as_str()) }
     }
+
+    pub fn whole_units(self) -> bool {
+        self.whole_units
+    }
+
+    /// The cents a rounded amount must be a multiple of: 100 for a currency without decimals.
+    pub fn step(self) -> i64 {
+        if self.whole_units {
+            100
+        } else {
+            1
+        }
+    }
+}
+
+tokio::task_local! {
+    /// The rounding of the company a request is for, set around each API request.
+    static REQUEST_ROUNDING: Rounding;
+}
+
+/// Runs `f` (an API request) with `rounding` as the request's company rounding, for the checks
+/// of amounts typed in ([`request_whole_units`]).
+pub async fn with_request_rounding<F: std::future::Future>(rounding: Rounding, f: F) -> F::Output {
+    REQUEST_ROUNDING.scope(rounding, f).await
+}
+
+/// The rounding of the current request's company (to the cent outside a request), to hand to a
+/// task the request spawns.
+pub fn request_rounding() -> Rounding {
+    REQUEST_ROUNDING.try_with(|r| *r).unwrap_or(Rounding::CENTS)
+}
+
+/// Whether amounts typed into the current request must be whole units (its company's currency
+/// has no decimals). Only the check of what was typed uses it; outside a request (or in a task
+/// the request spawned) it is false, so nothing is refused that the books would round anyway.
+pub fn request_whole_units() -> bool {
+    REQUEST_ROUNDING.try_with(|r| r.whole_units()).unwrap_or(false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -119,18 +152,19 @@ impl Money {
     /// held like money, in hundredths: `Money::from_cents(250)` is a quantity of 2.50.
     /// Exact decimal arithmetic (deviation D4). The reference's `Number((q * p).toFixed(2))`
     /// agrees except on rare .xx5 products, e.g. 0.29 × 0.50 = 0.145 → 0.15 here, 0.14 there.
-    pub fn line_amount(quantity: Money, unit_price: Money) -> Option<Money> {
+    /// Rounded to a whole unit instead when the company's currency has no decimals (D29).
+    pub fn line_amount(quantity: Money, unit_price: Money, rounding: Rounding) -> Option<Money> {
         let product = i128::from(quantity.0) * i128::from(unit_price.0); // units of 0.0001
-        let step = 100 * i128::from(rounding_step()); // to the cent, or to a whole unit (D29)
+        let step = 100 * i128::from(rounding.step()); // to the cent, or to a whole unit (D29)
         let half = if product < 0 { -step / 2 } else { step / 2 };
         let units = (product + half) / step;
-        i64::try_from(units * i128::from(rounding_step())).ok().map(Money)
+        i64::try_from(units * i128::from(rounding.step())).ok().map(Money)
     }
 
-    /// True when the amount can exist in the company's currency (whole units where it has no
-    /// decimals, D29).
-    pub fn fits_currency(self) -> bool {
-        self.0 % rounding_step() == 0
+    /// True when the amount can exist in a currency rounded this way (whole units where it has
+    /// no decimals, D29).
+    pub fn fits_currency(self, rounding: Rounding) -> bool {
+        self.0 % rounding.step() == 0
     }
 
     /// `"1234.50"` — the pg/TypeORM rendering of a `numeric(15,2)` column.
@@ -208,11 +242,35 @@ mod tests {
     #[test]
     fn line_amounts_round_half_up_exactly() {
         let q = |s: &str| Money::parse_decimal(s).unwrap_or_default();
-        assert_eq!(Money::line_amount(q("2.5"), q("1000.25")), Some(q("2500.63")));
-        assert_eq!(Money::line_amount(q("0.29"), q("0.5")), Some(q("0.15")));
-        assert_eq!(Money::line_amount(q("12"), q("15.5")), Some(q("186")));
-        assert_eq!(Money::line_amount(q("0.01"), q("0.01")), Some(Money::ZERO));
-        assert_eq!(Money::line_amount(q("1"), q("0")), Some(Money::ZERO));
+        assert_eq!(Money::line_amount(q("2.5"), q("1000.25"), Rounding::CENTS), Some(q("2500.63")));
+        assert_eq!(Money::line_amount(q("0.29"), q("0.5"), Rounding::CENTS), Some(q("0.15")));
+        assert_eq!(Money::line_amount(q("12"), q("15.5"), Rounding::CENTS), Some(q("186")));
+        assert_eq!(Money::line_amount(q("0.01"), q("0.01"), Rounding::CENTS), Some(Money::ZERO));
+        assert_eq!(Money::line_amount(q("1"), q("0"), Rounding::CENTS), Some(Money::ZERO));
+    }
+
+    #[test]
+    fn each_rounding_is_its_own() {
+        let q = |s: &str| Money::parse_decimal(s).unwrap_or_default();
+        // The same line in a yen company and a dollar company, side by side.
+        assert_eq!(Money::line_amount(q("3"), q("333.5"), Rounding::WHOLE_UNITS), Some(q("1001")));
+        assert_eq!(Money::line_amount(q("3"), q("333.5"), Rounding::CENTS), Some(q("1000.5")));
+        assert_eq!(Rounding::for_currency("jpy"), Rounding::WHOLE_UNITS);
+        assert_eq!(Rounding::for_currency("USD"), Rounding::CENTS);
+        assert_eq!(Rounding::for_currency(""), Rounding::CENTS);
+        assert!(q("100").fits_currency(Rounding::WHOLE_UNITS));
+        assert!(!q("100.5").fits_currency(Rounding::WHOLE_UNITS));
+        assert!(q("100.5").fits_currency(Rounding::CENTS));
+    }
+
+    #[tokio::test]
+    async fn a_request_sees_its_own_company_rounding() {
+        assert!(!request_whole_units(), "outside a request nothing is refused");
+        let yen = with_request_rounding(Rounding::WHOLE_UNITS, async { request_whole_units() });
+        let dollars = with_request_rounding(Rounding::CENTS, async { request_whole_units() });
+        let (yen, dollars) = tokio::join!(yen, dollars);
+        assert!(yen);
+        assert!(!dollars);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import api, { errMsg } from '../api/client';
 import PageHeader from '../components/PageHeader';
+import ActionMenu from '../components/ActionMenu';
 import Table from '../components/Table';
 import StatusBadge from '../components/StatusBadge';
 import Dialog from '../components/desktop/Dialog';
@@ -58,6 +59,7 @@ const TEXT = {
     accountLabel: 'Revenue account to reduce',
     path: '/credit-notes',
     empty: 'No credit notes yet.',
+    emptyText: 'Give a customer money off a posted invoice — a discount, a return or an over-charge. What they owe goes down and your reports follow.',
   },
   AP: {
     title: 'Debit Notes',
@@ -68,6 +70,7 @@ const TEXT = {
     accountLabel: 'Expense account to reduce',
     path: '/debit-notes',
     empty: 'No debit notes yet.',
+    emptyText: 'Record money a vendor takes off a posted bill — goods you sent back or a price agreed down. What you owe goes down.',
   },
 } as const;
 
@@ -91,6 +94,7 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [voiding, setVoiding] = useState<Note | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const taxCodes = useTaxCodes();
   const noteTax = taxCodes.find((c) => c.id === form.taxCodeId);
 
@@ -98,7 +102,7 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
   useCommand('close', () => setShowForm(false));
 
   const load = () =>
-    api.get(t.path).then((r) => setRows(r.data)).catch((e) => setError(errMsg(e, 'Could not load the notes')));
+    api.get(t.path).then((r) => setRows(r.data)).catch((e) => setError(errMsg(e, 'Could not load the notes'))).finally(() => setLoaded(true));
 
   const loadDocs = () => {
     if (kind === 'AR') {
@@ -281,7 +285,8 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
 
       <Table
         data={rows}
-        emptyMessage={t.empty}
+        loading={!loaded}
+        empty={{ title: t.empty, text: t.emptyText, action: { label: t.newLabel, onClick: () => setShowForm(true) } }}
         columns={[
           { header: '#', accessor: (r) => <TxnLink entryId={(r as { journalEntryId?: string }).journalEntryId}>{r.noteNumber}</TxnLink> },
           { header: 'Date', accessor: 'date' },
@@ -290,8 +295,8 @@ export default function CreditNotes({ kind }: { kind: Kind }) {
           { header: 'Reason', accessor: 'reason' },
           { header: 'Amount', accessor: (r) => moneyIn(Number(r.amount), r.currency) },
           { header: 'Status', accessor: (r) => <StatusBadge status={r.status} /> },
-          { header: 'Actions', accessor: (r) => r.status !== 'VOID' && (
-            <button onClick={() => setVoiding(r)} className="btn-link" style={{ color: '#dc2626' }}>Void</button>
+          { header: '', accessor: (r) => (
+            <ActionMenu items={r.status !== 'VOID' ? [{ label: 'Void', onSelect: () => setVoiding(r), danger: true }] : []} />
           ) },
         ]}
       />

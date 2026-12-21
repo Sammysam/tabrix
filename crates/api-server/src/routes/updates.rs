@@ -3,10 +3,10 @@
 //! restore, only an Administrator at the main PC may use them; LAN clients follow the main PC,
 //! since they load the app from it.
 
-use crate::extract::CurrentUser;
+use crate::extract::{Books, CurrentUser};
 use crate::state::AppState;
 use app_core::{AppError, AppResult};
-use axum::extract::{FromRequestParts, State};
+use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::Json;
@@ -39,7 +39,7 @@ fn info_json(u: &crate::updates::UpdateInfo) -> Value {
 /// Windows Store build asks the Microsoft Store, D78);
 /// `available` is the newer version or null; `error` is why the feed couldn't be checked
 /// (usually no internet), which the screen may ignore.
-pub async fn check(State(s): State<AppState>, _a: UpdateAdmin) -> AppResult<Json<Value>> {
+pub async fn check(Books(s): Books, _a: UpdateAdmin) -> AppResult<Json<Value>> {
     let channel = s.update_channel.as_str();
     let Some(updater) = s.updater.clone() else {
         return Ok(Json(json!({
@@ -57,7 +57,7 @@ pub async fn check(State(s): State<AppState>, _a: UpdateAdmin) -> AppResult<Json
 
 /// 202 once the update is downloaded and its signature checked; the app then closes, updates
 /// itself and opens again.
-pub async fn install(State(s): State<AppState>, _a: UpdateAdmin) -> AppResult<(StatusCode, Json<Value>)> {
+pub async fn install(Books(s): Books, _a: UpdateAdmin) -> AppResult<(StatusCode, Json<Value>)> {
     // D78: a Windows Store build has the Store's updater; one without (the Mac App Store build)
     // is updated by its store only.
     let updater = match (s.updater.clone(), s.update_channel) {

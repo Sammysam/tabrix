@@ -615,13 +615,14 @@ pub async fn adjust(db: &Db, id: &str, a: Adjustment) -> AppResult<Item> {
     if other.currency.is_some() {
         return Err(AppError::bad_request("Choose a home-currency account"));
     }
+    let rounding = crate::fx::rounding(&mut tx).await?;
     let (value, adding) = if a.quantity > Money::ZERO {
         let unit = a
             .unit_cost
             .or_else(|| item.average_cost())
             .or(item.purchase_cost)
             .ok_or_else(|| AppError::bad_request("Enter the cost of one unit"))?;
-        (Money::line_amount(a.quantity, unit).ok_or_else(overflow)?, true)
+        (Money::line_amount(a.quantity, unit, rounding).ok_or_else(overflow)?, true)
     } else {
         (issue_value(&item, Money::ZERO.checked_sub(a.quantity).ok_or_else(overflow)?)?, false)
     };

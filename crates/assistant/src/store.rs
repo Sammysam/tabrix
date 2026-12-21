@@ -161,7 +161,7 @@ pub fn remove(dir: &Path) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::DEFAULT;
+    use crate::catalog::{Needs, DEFAULT};
 
     #[test]
     fn installed_needs_every_file_at_its_size() {
@@ -176,6 +176,7 @@ mod tests {
         remove(&dir).expect("removing twice is fine");
     }
 
+    const NONE: Needs = Needs { threads: 1, memory_gb: 0.0, disk_gb: 0.0, text: "" };
     // sha256("hello")
     const HELLO: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
     const SMALL: Model = Model {
@@ -185,6 +186,8 @@ mod tests {
         note: "",
         memory_gb: 0.0,
         license: "MIT",
+        minimum: NONE,
+        recommended: NONE,
         files: &[ModelFile { name: "w.bin", url: "http://127.0.0.1:9/w.bin", size: 5, sha256: HELLO }],
     };
 

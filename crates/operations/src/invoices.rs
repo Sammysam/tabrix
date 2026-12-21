@@ -371,12 +371,13 @@ pub(crate) async fn build_lines(
     inputs: &[LineInput],
     prices_include_tax: bool,
 ) -> AppResult<(Vec<PricedLine>, Money, Money)> {
+    let rounding = crate::fx::rounding(conn).await?;
     let mut out = Vec::new();
     let (mut total, mut tax_total) = (Money::ZERO, Money::ZERO);
     for l in inputs {
         let quantity = l.quantity.unwrap_or(Money::from_cents(100));
         let unit_price = l.unit_price.unwrap_or(Money::ZERO);
-        let gross = Money::line_amount(quantity, unit_price).ok_or_else(overflow)?;
+        let gross = Money::line_amount(quantity, unit_price, rounding).ok_or_else(overflow)?;
         // D38: the discount comes off before tax.
         if l.discount < Money::ZERO || l.discount > gross {
             return Err(AppError::bad_request(format!("The discount on \"{}\" is more than the line", l.description)));
@@ -1059,7 +1060,7 @@ async fn discount_net(conn: &mut SqliteConnection, l: &InvoiceLine, inclusive: b
     } else {
         l.discount_amount
     };
-    crate::fx::to_base(net, rate)
+    crate::fx::to_base(net, rate, crate::fx::rounding(conn).await?)
 }
 
 const DISCOUNT_CODE: &str = "4900";
@@ -1085,16 +1086,17 @@ pub(crate) struct Booked {
 
 pub(crate) async fn booked(conn: &mut SqliteConnection, inv: &Invoice) -> AppResult<Booked> {
     let rate = inv.exchange_rate;
+    let rounding = crate::fx::rounding(conn).await?;
     let mut total = Money::ZERO;
     let mut nets = Vec::with_capacity(inv.lines.len());
     for l in &inv.lines {
-        let net = crate::fx::to_base(l.net(inv.prices_include_tax)?, rate)?;
+        let net = crate::fx::to_base(l.net(inv.prices_include_tax)?, rate, rounding)?;
         total = total.checked_add(net).ok_or_else(overflow)?;
         nets.push(net);
     }
     let mut parts = Vec::new();
     for p in inv.lines.iter().flat_map(|l| l.taxes.clone()) {
-        parts.push(crate::tax::TaxPart { amount: crate::fx::to_base(p.amount, rate)?, ..p });
+        parts.push(crate::tax::TaxPart { amount: crate::fx::to_base(p.amount, rate, rounding)?, ..p });
     }
     let taxes = crate::tax::by_account(conn, parts, true).await?;
     for (_, t) in &taxes {

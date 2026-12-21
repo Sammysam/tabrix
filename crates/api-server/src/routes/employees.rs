@@ -3,13 +3,13 @@
 //! `employees.controller.ts` and `payroll.controller.ts`.
 
 use crate::body::JsonBody;
-use crate::extract::{parse_uuid, perm, Authorized};
+use crate::extract::{parse_uuid, perm, Authorized, Books};
 use crate::state::AppState;
 use crate::upload::{DocumentForm, PhotoForm};
 use crate::validate::{hr, query_map};
 use app_core::{AppError, AppResult};
 use auth::User;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -79,18 +79,14 @@ fn send(file: StoredFile, filename: Option<&str>, inline: bool) -> Response {
 
 // ─── Employees ──────────────────────────────────────────────────────────────
 
-pub async fn list(
-    State(s): State<AppState>,
-    a: Authorized<perm::Employees>,
-    Query(q): Pairs,
-) -> AppResult<Json<Vec<Value>>> {
+pub async fn list(Books(s): Books, a: Authorized<perm::Employees>, Query(q): Pairs) -> AppResult<Json<Vec<Value>>> {
     let (q, status) = hr::employee_query(query_map(q))?;
     let rows = records::find_all(&s.db, q.as_deref(), status.as_deref()).await?;
     Ok(Json(rows.iter().map(|e| shown_to(a.user(), e)).collect()))
 }
 
 pub async fn create(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     body: JsonBody,
 ) -> AppResult<(StatusCode, Json<Value>)> {
@@ -99,11 +95,7 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(shown_to(a.user(), &e))))
 }
 
-pub async fn get(
-    State(s): State<AppState>,
-    a: Authorized<perm::Employees>,
-    Path(id): Path<String>,
-) -> AppResult<Json<Value>> {
+pub async fn get(Books(s): Books, a: Authorized<perm::Employees>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     parse_uuid(&id)?;
     let mut profile = records::profile(&s.db, &id).await?;
     if !may_see_payslips(a.user()) {
@@ -113,7 +105,7 @@ pub async fn get(
 }
 
 pub async fn update(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -123,11 +115,7 @@ pub async fn update(
     Ok(Json(shown_to(a.user(), &records::update(&s.db, &id, f).await?)))
 }
 
-pub async fn remove(
-    State(s): State<AppState>,
-    _a: Authorized<perm::Employees>,
-    Path(id): Path<String>,
-) -> AppResult<StatusCode> {
+pub async fn remove(Books(s): Books, _a: Authorized<perm::Employees>, Path(id): Path<String>) -> AppResult<StatusCode> {
     parse_uuid(&id)?;
     records::remove(&s.db, &s.files, &id).await?;
     Ok(StatusCode::NO_CONTENT)
@@ -136,7 +124,7 @@ pub async fn remove(
 // ─── Photo ──────────────────────────────────────────────────────────────────
 
 pub async fn photo_set(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path(id): Path<String>,
     form: PhotoForm,
@@ -147,7 +135,7 @@ pub async fn photo_set(
 }
 
 pub async fn photo_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Employees>,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
@@ -156,7 +144,7 @@ pub async fn photo_get(
 }
 
 pub async fn photo_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
@@ -195,7 +183,7 @@ async fn check_existing(s: &AppState, user: &User, id: &str, doc_id: &str) -> Ap
 }
 
 pub async fn docs_list(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path(id): Path<String>,
 ) -> AppResult<Json<Vec<docs::Document>>> {
@@ -208,7 +196,7 @@ pub async fn docs_list(
 }
 
 pub async fn docs_add(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path(id): Path<String>,
     form: DocumentForm,
@@ -221,7 +209,7 @@ pub async fn docs_add(
 }
 
 pub async fn docs_replace(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path((id, doc_id)): Path<(String, String)>,
     form: DocumentForm,
@@ -236,7 +224,7 @@ pub async fn docs_replace(
 }
 
 pub async fn docs_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path((id, doc_id)): Path<(String, String)>,
     body: JsonBody,
@@ -251,7 +239,7 @@ pub async fn docs_update(
 
 /// `?inline=1` opens it in the browser (PDFs, images); otherwise it downloads.
 pub async fn docs_download(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path((id, doc_id)): Path<(String, String)>,
     Query(q): Pairs,
@@ -265,7 +253,7 @@ pub async fn docs_download(
 }
 
 pub async fn docs_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Employees>,
     Path((id, doc_id)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
@@ -279,7 +267,7 @@ pub async fn docs_remove(
 // ─── Payroll: salaries, increments, bank details ────────────────────────────
 
 pub async fn payroll_get(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     Query(q): Pairs,
@@ -290,7 +278,7 @@ pub async fn payroll_get(
 }
 
 pub async fn payroll_bank(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -301,7 +289,7 @@ pub async fn payroll_bank(
 }
 
 pub async fn salary_add(
-    State(s): State<AppState>,
+    Books(s): Books,
     a: Authorized<perm::Payroll>,
     Path(id): Path<String>,
     body: JsonBody,
@@ -312,7 +300,7 @@ pub async fn salary_add(
 }
 
 pub async fn salary_update(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path((id, salary_id)): Path<(String, String)>,
     body: JsonBody,
@@ -324,7 +312,7 @@ pub async fn salary_update(
 }
 
 pub async fn salary_remove(
-    State(s): State<AppState>,
+    Books(s): Books,
     _a: Authorized<perm::Payroll>,
     Path((id, salary_id)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {

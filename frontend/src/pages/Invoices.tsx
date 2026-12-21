@@ -19,6 +19,9 @@ import { toast } from '../lib/toast';
 import { fmtDate } from '../lib/region';
 import { askConfirm } from '../lib/confirm';
 import Dialog from '../components/desktop/Dialog';
+import MoneySummary from '../components/MoneySummary';
+import PeriodPicker from '../components/PeriodPicker';
+import { docStatusLabel, docStatusTone, isOverdue, STATUS_ACTION } from '../lib/docStatus';
 
 interface Invoice {
   id: string;
@@ -44,6 +47,7 @@ export default function Invoices() {
   useTaxCodes();
   const { hasPermission, user } = useAuth();
   const [rows, setRows] = useState<Invoice[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -97,7 +101,8 @@ export default function Invoices() {
         setTotal(r.data.total);
         setTotalPages(r.data.totalPages);
         api.get('/recurring-invoices/waiting').then((w) => setWaiting(w.data.drafts)).catch(() => setWaiting(0));
-      });
+      })
+      .finally(() => setLoaded(true));
 
   useEffect(() => { load(); }, [page]);
 
@@ -131,16 +136,26 @@ export default function Invoices() {
   const saveInvoice = async (payload: SheetPayload) => {
     setError('');
     if (editDraft) {
-      await api.patch(`/invoices/${editDraft.id}`, payload);
+      const id = editDraft.id;
+      await api.patch(`/invoices/${id}`, payload);
       closeForm();
       load();
+      savedToast(id, editDraft.invoiceNumber);
       return;
     }
-    await api.post('/invoices', payload);
+    const { data } = await api.post('/invoices', payload);
     closeForm();
     setPage(1);
     load(1);
+    savedToast(data.id, data.invoiceNumber);
   };
+
+  /** "INV-0012 saved as a draft" with a look at it and a one-click post. */
+  const savedToast = (id: string, number?: string) =>
+    toast(`${number ?? 'Invoice'} saved as a draft`, 'success', [
+      { label: 'View', onClick: () => previewPdf(id) },
+      { label: 'Post now', onClick: () => action(id, 'post') },
+    ]);
 
   /** Opens the sheet on an existing DRAFT — needs the full record, lines included. */
   const openEdit = async (id: string) => {
@@ -356,6 +371,10 @@ export default function Invoices() {
 
       {error && <div className="mb-4 px-4 py-2.5 bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg">{error}</div>}
 
+      {!showForm && (
+        <MoneySummary kind="AR" refreshKey={rows} onStatus={(status) => setFilters({ ...emptyFilters, status })} />
+      )}
+
       {!showForm && waiting > 0 && (
         <div className="mb-3 px-4 py-2.5 bg-amber-50 border border-amber-200 text-amber-800 text-sm rounded-lg flex items-center gap-3">
           <span>{waiting} invoice{waiting === 1 ? '' : 's'} made by recurring schedules {waiting === 1 ? 'is' : 'are'} waiting as draft{waiting === 1 ? '' : 's'} — check and post {waiting === 1 ? 'it' : 'them'}.</span>
@@ -436,7 +455,7 @@ export default function Invoices() {
       ) : (
         <>
           <div className="card mb-4">
-            <div className="form-grid items-end" style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr auto' }}>
+            <div className="form-grid items-end" style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr auto' }}>
               <label className="text-xs font-medium text-gray-600">
                 Search
                 <input
@@ -451,10 +470,15 @@ export default function Invoices() {
                 <select className="mt-1" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
                   <option value="">All</option>
                   <option value="DRAFT">Draft</option>
-                  <option value="POSTED">Posted</option>
+                  <option value="POSTED">Unpaid (posted)</option>
                   <option value="PAID">Paid</option>
                   <option value="VOID">Void</option>
                 </select>
+              </label>
+              <label className="text-xs font-medium text-gray-600">
+                Period
+                <PeriodPicker className="mt-1" anyLabel="Any date" from={filters.dateFrom} to={filters.dateTo}
+                  onChange={(dateFrom, dateTo) => setFilters({ ...filters, dateFrom, dateTo })} />
               </label>
               <label className="text-xs font-medium text-gray-600">
                 From
@@ -475,7 +499,11 @@ export default function Invoices() {
             </div>
           </div>
 
-          <Table data={rows} columns={[
+          <Table data={rows} loading={!loaded}
+            empty={filters.q || filters.status || filters.dateFrom || filters.dateTo
+              ? { title: 'No invoices match these filters', text: 'Clear the search, status or period to see every invoice.' }
+              : { title: 'No invoices yet', text: 'Create your first invoice. Tabrix works out tax and totals, and tracks what each customer owes you.', action: { label: '+ New Invoice', onClick: () => { setEditDraft(null); setShowForm(true); } } }}
+            columns={[
             { header: '#',        accessor: (r) => <TxnLink entryId={(r as { journalEntryId?: string }).journalEntryId}>{r.invoiceNumber}</TxnLink> },
             { header: 'PO No',    accessor: (r) => {
               if (r.status === 'VOID') return r.poNumber || '—';
@@ -498,7 +526,7 @@ export default function Invoices() {
               return (
                 <button
                   onClick={() => startPoEdit(r)}
-                  className={r.poNumber ? 'btn-link' : 'btn-link !text-gray-400 hover:!text-orange-700'}
+                  className={r.poNumber ? 'text-gray-700 hover:underline decoration-dotted underline-offset-2' : 'text-gray-400 hover:text-orange-700'}
                   title={r.poNumber ? 'Click to edit PO No' : 'Click to add a PO number'}
                 >
                   {r.poNumber || '—'}
@@ -512,16 +540,18 @@ export default function Invoices() {
             { header: 'Paid',     accessor: (r) => (Number(r.amountPaid ?? 0) > 0 ? moneyIn(Number(r.amountPaid), r.currency) : '—') },
             { header: 'Balance',  accessor: (r) => (r.status === 'VOID' ? '—' : moneyIn(balanceOf(r), r.currency)) },
             { header: 'Status',   accessor: (r) => {
+              const balance = r.status === 'VOID' ? 0 : balanceOf(r);
+              const label = docStatusLabel(r.status, r.dueDate, balance, Number(r.totalAmount));
               const options = statusOptions(r.status);
-              if (!options.length) return <StatusBadge status={r.status} />;
+              if (!options.length) return <StatusBadge status={docStatusTone(r.status, r.dueDate, balance)} label={label} />;
               return (
                 <select
                   value={r.status}
                   onChange={(e) => changeStatus(r, e.target.value)}
-                  className={`status-select is-${r.status.toLowerCase()}`}
+                  className={`status-select is-${isOverdue(r.status, r.dueDate, balance) ? 'overdue' : r.status.toLowerCase()}`}
                   title="Change the status — the ledger entry follows"
                 >
-                  {options.map((o) => <option key={o} value={o}>{o}</option>)}
+                  {options.map((o) => <option key={o} value={o}>{o === r.status ? label : STATUS_ACTION[o] ?? o}</option>)}
                 </select>
               );
             }},
