@@ -19,6 +19,7 @@ pub mod recurring_runner;
 pub mod routes;
 pub mod server;
 pub mod state;
+pub mod two_factor_secrets;
 pub mod updates;
 pub mod upload;
 pub mod validate;

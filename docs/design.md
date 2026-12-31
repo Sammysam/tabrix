@@ -1444,6 +1444,16 @@ recommendations without answering each one individually; revisit any of them on 
   downloads that model. Under Settings → AI the Administrator on the main PC switches between them;
   each downloads into its own folder and the other stays until removed. With no choice saved, the
   app uses a downloaded model (the recommended one first), else the recommended one.
+  **Two places to download from** (requested 2026-12-31): the setup window and Settings → AI
+  ask "Download from: Hugging Face / Cloudflare"; `POST /api/assistant/model/download`
+  takes `{source: "huggingface" | "cloudflare"}` (Hugging Face when left out; another value is a
+  400) and downloads only from the site chosen, never switching by itself. Each file has a
+  `cloudflare_url` on Tabrix's public R2 bucket (`catalog::Source`, `ModelFile::url_from`); a
+  file not there yet comes from Hugging Face (the tokenizer for now), and a model whose weights
+  are not there can't be chosen from Cloudflare (`Model::sources`, listed per model in
+  `GET /api/assistant`; only Standard is on Cloudflare so far, `tabrix-standard.gguf`, checked
+  against its size and SHA-256). Every file is checked against the same size and SHA-256
+  whichever site it comes from.
 
 - **D95 Multiple companies, stage 1: one sign-in list** (requested 2026-12-18: one sign-in for
   every company on a PC, a role per company; later stages add the companies themselves).
@@ -1636,6 +1646,19 @@ recommendations without answering each one individually; revisit any of them on 
   its period is open.", `stock::later_sales`), shown on screen after posting; unposting returns the
   stock at its posted cost and posting again costs it on its own date. This
   replaces "posting takes stock out at average cost" in D38.
+
+- **D101 Two-step sign-in secrets are encrypted** (requested 2026-12-30 after a question about
+  what is stored on the PC). The TOTP secret is no longer stored as typed: before it is saved (in
+  the directory and in each company's books, D95) it is sealed with AES-256-GCM under the
+  installation's file-encryption key (`storage-key.dpapi`, protected by DPAPI / the Keychain, §6),
+  with a fresh IV and the purpose and the user's id as associated data, so a value moved to another
+  user does not open (`documents::seal_text` / `open_text`, stored as `tbx1:` + hex). The 2FA
+  steps open it only to check a code. Secrets saved in plain text before are sealed at every start
+  (`api_server::two_factor_secrets::seal_stored`, before the directory sync); a value without the
+  prefix still opens until then. Restoring a backup from another PC moves the sealed secrets of
+  its users to this PC's key while it is staged, like its files (D95 stage 7). A backup restored
+  into an older Tabrix keeps its users' passwords but not their two-step sign-in (an
+  administrator resets it). The database file itself is still not encrypted.
 
 - **D50 Security review fixes** (full review 2026-11-03; all findings fixed
   after review). Sign-in: the throttle counts an attempt *before* the password check

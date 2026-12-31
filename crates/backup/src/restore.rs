@@ -203,10 +203,18 @@ pub async fn stage_restore(path: &Path, key: &BackupKey, company: &crate::Compan
                 Some(ours) if ours == theirs => {}
                 Some(ours) => {
                     let files = staging.join("files");
-                    let n = tokio::task::spawn_blocking(move || reencrypt(&files, &theirs, &ours))
+                    let (from, to) = (theirs.clone(), ours.clone());
+                    let n = tokio::task::spawn_blocking(move || reencrypt(&files, &from, &to))
                         .await
                         .map_err(|e| BackupError::Refused(format!("restore task failed: {e}")))??;
                     tracing::info!(files = n, "files of a backup from another PC re-encrypted with this PC's key");
+                    let n = reseal_two_factor_secrets(&staging.join("accounting.db"), &theirs, &ours).await?;
+                    if n > 0 {
+                        tracing::info!(
+                            secrets = n,
+                            "two-step sign-in secrets of a backup from another PC moved to this PC's key"
+                        );
+                    }
                 }
                 None if company.storage_key_dir == company.secrets() => {
                     // Sealed for the live secrets folder it is moved into (macOS Keychain key, D53).
@@ -233,6 +241,39 @@ pub async fn stage_restore(path: &Path, key: &BackupKey, company: &crate::Compan
         let _ = fs::remove_dir_all(&staging);
     }
     result
+}
+
+/// Moves the sealed two-step sign-in secrets in the staged books from key `from` to key `to`
+/// (`documents::seal_text`, bound to each user's id). Secrets saved in plain text by an older
+/// version stay as they are; the next start seals them. Returns how many were moved.
+async fn reseal_two_factor_secrets(db: &Path, from: &[u8], to: &[u8]) -> BackupResult<usize> {
+    let bad_key = |e: documents::CryptoError| BackupError::Verify(format!("file-encryption key: {e}"));
+    let (from, to) = (
+        documents::StorageKey::from_bytes(from).map_err(bad_key)?,
+        documents::StorageKey::from_bytes(to).map_err(bad_key)?,
+    );
+    let mut conn = SqliteConnectOptions::new().filename(db).connect().await?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT "id", "twoFactorSecret" FROM "users" WHERE substr("twoFactorSecret", 1, 5) = 'tbx1:'"#,
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    let mut tx = sqlx::Connection::begin(&mut conn).await?;
+    for (id, stored) in &rows {
+        let context = documents::two_factor_context(id);
+        let plain = documents::open_text(stored, &from, &context).map_err(|e| {
+            BackupError::Verify(format!("a two-step sign-in secret in the backup could not be decrypted: {e}"))
+        })?;
+        let sealed = documents::seal_text(&plain, &to, &context).map_err(|e| BackupError::Refused(e.to_string()))?;
+        sqlx::query(r#"UPDATE "users" SET "twoFactorSecret" = ?1 WHERE "id" = ?2"#)
+            .bind(sealed)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    conn.close().await?;
+    Ok(rows.len())
 }
 
 /// Re-encrypts every stored file under `dir` from key `from` to key `to` (content-type sidecars

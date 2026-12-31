@@ -13,7 +13,14 @@ export interface AssistantModel {
   installed: boolean;
   /** How this PC suits it; absent when the PC could not be checked. */
   fits?: 'recommended' | 'minimum' | 'below' | null;
+  /** Where it can be downloaded from. */
+  sources?: DownloadSource[];
 }
+
+/** The sites the model can be downloaded from; the files are checked the same way from either. */
+export type DownloadSource = 'huggingface' | 'cloudflare';
+
+export const SOURCE_NAMES: Record<DownloadSource, string> = { huggingface: 'Hugging Face', cloudflare: 'Cloudflare' };
 
 export interface AssistantStatus {
   modelId: string;

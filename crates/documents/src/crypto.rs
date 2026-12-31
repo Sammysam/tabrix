@@ -1,6 +1,6 @@
 //! AES-256-GCM in the reference's container format.
 
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 
 pub const MAGIC: &[u8; 4] = b"QBE1";
@@ -134,6 +134,55 @@ pub fn decrypt(data: &[u8], key: &StorageKey) -> Result<Vec<u8>, CryptoError> {
     cipher(key).decrypt(Nonce::from_slice(iv), sealed.as_slice()).map_err(|_| CryptoError::AuthenticationFailed)
 }
 
+/// Prefix of a short secret sealed for storage in a database column (`seal_text`).
+pub const SEALED_TEXT_PREFIX: &str = "tbx1:";
+
+/// What a sealed two-step sign-in secret is bound to: the purpose and the user's id.
+pub fn two_factor_context(user_id: &str) -> String {
+    format!("two-factor secret:{user_id}")
+}
+
+/// Whether `stored` was written by `seal_text` (anything else is legacy plain text).
+pub fn is_sealed_text(stored: &str) -> bool {
+    stored.starts_with(SEALED_TEXT_PREFIX)
+}
+
+/// Seals a short secret (e.g. a two-step sign-in secret) for a database column: AES-256-GCM with
+/// a fresh random IV, bound to `context` (what the secret is and whose it is) as associated data,
+/// so a sealed value copied to another row or purpose does not open. Stored as
+/// `tbx1:` + hex(IV | ciphertext | tag).
+pub fn seal_text(plain: &str, key: &StorageKey, context: &str) -> Result<String, CryptoError> {
+    let mut iv = [0u8; IV_LEN];
+    getrandom_fill(&mut iv)?;
+    let sealed = cipher(key)
+        .encrypt(Nonce::from_slice(&iv), Payload { msg: plain.as_bytes(), aad: context.as_bytes() })
+        .map_err(|_| CryptoError::Random("encryption failed".into()))?;
+    let mut out = String::with_capacity(SEALED_TEXT_PREFIX.len() + 2 * (IV_LEN + sealed.len()));
+    out.push_str(SEALED_TEXT_PREFIX);
+    for b in iv.iter().chain(sealed.iter()) {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Ok(out)
+}
+
+/// Opens a value written by `seal_text` with the same `context`. Legacy plain text (no prefix) is
+/// returned as it is, so values saved before sealing keep working until they are sealed.
+pub fn open_text(stored: &str, key: &StorageKey, context: &str) -> Result<String, CryptoError> {
+    let Some(hex) = stored.strip_prefix(SEALED_TEXT_PREFIX) else {
+        return Ok(stored.to_string());
+    };
+    let bytes = (hex.len() % 2 == 0)
+        .then(|| (0..hex.len() / 2).map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect())
+        .flatten()
+        .filter(|b: &Vec<u8>| b.len() >= IV_LEN + TAG_LEN)
+        .ok_or(CryptoError::AuthenticationFailed)?;
+    let (iv, sealed) = bytes.split_at(IV_LEN);
+    let plain = cipher(key)
+        .decrypt(Nonce::from_slice(iv), Payload { msg: sealed, aad: context.as_bytes() })
+        .map_err(|_| CryptoError::AuthenticationFailed)?;
+    String::from_utf8(plain).map_err(|_| CryptoError::AuthenticationFailed)
+}
+
 fn getrandom_fill(buf: &mut [u8]) -> Result<(), CryptoError> {
     let bytes = app_core::secrets::random_bytes(buf.len()).map_err(|e| CryptoError::Random(e.to_string()))?;
     buf.copy_from_slice(&bytes);
@@ -151,6 +200,21 @@ mod tests {
 
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../tests/fixtures/reference_encryption.json")).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn sealed_text_opens_only_with_its_key_and_context() -> Result<(), CryptoError> {
+        let key = StorageKey::from_bytes(&[7u8; 32])?;
+        let sealed = seal_text("JBSWY3DPEHPK3PXP", &key, "two-factor secret:a")?;
+        assert!(is_sealed_text(&sealed) && !sealed.contains("JBSWY3DPEHPK3PXP"));
+        assert_ne!(sealed, seal_text("JBSWY3DPEHPK3PXP", &key, "two-factor secret:a")?, "fresh IV each time");
+        assert_eq!(open_text(&sealed, &key, "two-factor secret:a")?, "JBSWY3DPEHPK3PXP");
+        assert!(matches!(open_text(&sealed, &key, "two-factor secret:b"), Err(CryptoError::AuthenticationFailed)));
+        let other = StorageKey::from_bytes(&[8u8; 32])?;
+        assert!(matches!(open_text(&sealed, &other, "two-factor secret:a"), Err(CryptoError::AuthenticationFailed)));
+        assert!(matches!(open_text("tbx1:zz", &key, "x"), Err(CryptoError::AuthenticationFailed)));
+        assert_eq!(open_text("JBSWY3DPEHPK3PXP", &key, "anything")?, "JBSWY3DPEHPK3PXP", "legacy plain text");
+        Ok(())
     }
 
     #[test]

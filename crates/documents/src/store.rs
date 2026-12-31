@@ -27,6 +27,11 @@ impl FileStore {
         &self.root
     }
 
+    /// The installation's file-encryption key (also seals two-step sign-in secrets).
+    pub fn key(&self) -> &StorageKey {
+        &self.key
+    }
+
     /// The same key over another folder (another company's files, D95).
     pub fn at(&self, root: PathBuf) -> FileStore {
         FileStore { root, key: self.key.clone() }

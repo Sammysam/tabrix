@@ -157,6 +157,17 @@ async fn full_login_and_two_factor_flow() -> TestResult {
     let enabled = app.call(Method::POST, "/api/auth/2fa/enable", Some(&temp), Some(json!({"code": code}))).await?;
     assert_eq!(enabled.status, StatusCode::OK);
     let access = enabled.body["accessToken"].as_str().ok_or("accessToken")?.to_string();
+    // The secret is stored sealed, in the books and in the directory alike, never as typed.
+    let in_books: String = sqlx::query_scalar(r#"SELECT "twoFactorSecret" FROM "users" WHERE "username" = 'admin'"#)
+        .fetch_one(app.db.read())
+        .await?;
+    let in_directory: String =
+        sqlx::query_scalar(r#"SELECT "twoFactorSecret" FROM "people" WHERE "username" = 'admin'"#)
+            .fetch_one(app.people.read())
+            .await?;
+    for stored in [&in_books, &in_directory] {
+        assert!(stored.starts_with("tbx1:") && !stored.contains(&secret), "{stored}");
+    }
 
     let me = app.call(Method::GET, "/api/auth/me", Some(&access), None).await?;
     assert_eq!(me.status, StatusCode::OK);
@@ -7450,6 +7461,9 @@ async fn assistant_routes_need_sign_in_and_the_model() -> TestResult {
     let models = status.body["models"].as_array().ok_or("models")?;
     let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
     assert_eq!(ids, vec!["tallycheck-trained", "tabrix-precise"]);
+    // Standard can also be downloaded from Cloudflare; Precise only from Hugging Face for now.
+    assert_eq!(models[0]["sources"], json!(["huggingface", "cloudflare"]));
+    assert_eq!(models[1]["sources"], json!(["huggingface"]));
     for m in models {
         assert!(m["minimum"].as_str().is_some_and(|t| t.contains("GB memory")), "{m}");
         assert!(m["recommended"].as_str().is_some_and(|t| t.contains("16 GB")), "{m}");
@@ -7755,6 +7769,77 @@ async fn employee_country_and_identification() -> TestResult {
     // Null clears both.
     let r = app.call(Method::PATCH, &url, Some(&admin), Some(json!({"country": null, "idType": null}))).await?;
     assert_eq!((r.body["country"].clone(), r.body["idType"].clone()), (Value::Null, Value::Null));
+    Ok(())
+}
+
+/// Two-step sign-in secrets saved in plain text by an earlier version are sealed at the next
+/// start, in the books and the directory, and the person's authenticator codes keep working.
+#[tokio::test]
+async fn plain_two_factor_secrets_are_sealed_at_start_up() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let config = app_core::config::AppConfig {
+        data_dir: dir.path().to_path_buf(),
+        bind: "127.0.0.1:0".parse()?,
+        lan_enabled: false,
+        frontend_dir: None,
+        lan_allowed: vec![],
+        lan_host_names: vec![],
+    };
+    let db = Db::open(&config.database_path()).await?;
+    let admin: String =
+        sqlx::query_scalar(r#"SELECT "id" FROM "roles" WHERE "name" = 'Admin'"#).fetch_one(db.read()).await?;
+    let secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+    sqlx::query(
+        r#"INSERT INTO "users" ("id","username","email","passwordHash","roleId","isActive","twoFactorSecret","isTwoFactorEnabled")
+           VALUES ('6f1c2a0e-1111-4c3d-9e8f-000000000002','owner','owner@example.com',?1,?2,1,?3,1)"#,
+    )
+    .bind(auth::password::hash("from-the-old-version")?)
+    .bind(&admin)
+    .bind(secret)
+    .execute(db.write())
+    .await?;
+    let files = documents::FileStore::new(
+        dir.path().join("files"),
+        documents::StorageKey::from_bytes(&[5u8; 32]).map_err(AppError::internal)?,
+    );
+    let (people, open) = api_server::server::open_companies(&config, &db, &files).await?;
+    let in_books: String = sqlx::query_scalar(r#"SELECT "twoFactorSecret" FROM "users""#).fetch_one(db.read()).await?;
+    let in_directory: String =
+        sqlx::query_scalar(r#"SELECT "twoFactorSecret" FROM "people""#).fetch_one(people.read()).await?;
+    for stored in [&in_books, &in_directory] {
+        assert!(stored.starts_with("tbx1:") && !stored.contains(secret), "{stored}");
+    }
+    // A second start leaves sealed secrets as they are.
+    let (people, open2) = api_server::server::open_companies(&config, &db, &files).await?;
+    drop(open2);
+    let again: String =
+        sqlx::query_scalar(r#"SELECT "twoFactorSecret" FROM "people""#).fetch_one(people.read()).await?;
+    assert_eq!(again, in_directory);
+
+    let state = AppState::new(
+        people.clone(),
+        db.clone(),
+        JwtKeys::new(b"test-secret-test-secret-test-secret!"),
+        files,
+        false,
+        47800,
+    )
+    .with_companies(open);
+    let app = App { _dir: dir, people, db, router: build_router(state, None) };
+    let login = app
+        .call(
+            Method::POST,
+            "/api/auth/login",
+            None,
+            Some(json!({"username": "owner", "password": "from-the-old-version"})),
+        )
+        .await?;
+    assert_eq!(login.body["requiresTwoFactor"], json!(true), "{}", login.body);
+    let temp = login.body["tempToken"].as_str().ok_or("tempToken")?.to_string();
+    let code = auth::totp::current_code(secret).ok_or("code")?;
+    let verified = app.call(Method::POST, "/api/auth/2fa/verify", Some(&temp), Some(json!({"code": code}))).await?;
+    assert_eq!(verified.status, StatusCode::OK, "{}", verified.body);
+    assert!(verified.body["accessToken"].is_string());
     Ok(())
 }
 

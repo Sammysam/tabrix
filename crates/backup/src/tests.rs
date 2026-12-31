@@ -299,6 +299,21 @@ async fn companies_sharing_a_backup_folder_keep_their_own_copies() -> BackupResu
 async fn files_from_another_pc_are_re_encrypted_with_this_pcs_key() -> BackupResult<()> {
     let old = install().await?;
     let emp = add_employee_with_document(&old, "CEN-001").await?;
+    // A user with two-step sign-in, its secret sealed with the old PC's key.
+    let old_key = app_core::secrets::load(&old.data().join("secrets").join(app_core::secrets::STORAGE_KEY_FILE))?
+        .ok_or_else(|| BackupError::Refused("key".into()))?;
+    let old_key = StorageKey::from_bytes(&old_key).map_err(|e| BackupError::Refused(e.to_string()))?;
+    let user = "6f1c2a0e-2222-4c3d-9e8f-000000000003";
+    let sealed = documents::seal_text("JBSWY3DPEHPK3PXP", &old_key, &documents::two_factor_context(user))
+        .map_err(|e| BackupError::Refused(e.to_string()))?;
+    sqlx::query(
+        r#"INSERT INTO "users" ("id","username","passwordHash","isActive","twoFactorSecret","isTwoFactorEnabled")
+           VALUES (?1,'with-2fa','x',1,?2,1)"#,
+    )
+    .bind(user)
+    .bind(&sealed)
+    .execute(old.db.write())
+    .await?;
     let kek = Kek::from_new_password(PASSWORD)?;
     let dest = tempfile::tempdir()?;
     let info = create_backup(&old.db, &old.company(), dest.path(), &kek).await?;
@@ -322,5 +337,16 @@ async fn files_from_another_pc_are_re_encrypted_with_this_pcs_key() -> BackupRes
     let doc =
         employees::docs::list(&db, &emp).await?.into_iter().next().ok_or_else(|| BackupError::Refused("doc".into()))?;
     assert_eq!(store.get(&doc.file_key)?.bytes, b"%PDF-1.4 contract of CEN-001", "opens with this PC's key");
+    let moved: String = sqlx::query_scalar(r#"SELECT "twoFactorSecret" FROM "users" WHERE "id" = ?1"#)
+        .bind(user)
+        .fetch_one(db.read())
+        .await?;
+    assert_ne!(moved, sealed);
+    let context = documents::two_factor_context(user);
+    assert_eq!(
+        documents::open_text(&moved, store.key(), &context).map_err(|e| BackupError::Refused(e.to_string()))?,
+        "JBSWY3DPEHPK3PXP",
+        "the two-step sign-in secret opens with this PC's key"
+    );
     Ok(())
 }

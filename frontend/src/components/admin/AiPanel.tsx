@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import api, { errMsg } from '../../api/client';
 import ConfirmDialog from '../ConfirmDialog';
-import { formatSize, type AssistantStatus } from '../../lib/assistant';
+import { formatSize, type AssistantStatus, type DownloadSource } from '../../lib/assistant';
 import ModelChoice from '../desktop/ModelChoice';
+import SourceChoice from '../desktop/SourceChoice';
 import { toast } from '../../lib/toast';
 
 /** D86: Settings → AI. Downloads or removes the assistant's model; D94: chooses between the two models. */
@@ -11,6 +12,7 @@ export default function AiPanel() {
   const [error, setError] = useState('');
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [working, setWorking] = useState(false);
+  const [pickedSource, setSource] = useState<DownloadSource>('huggingface');
 
   const load = useCallback(() => {
     api.get('/assistant')
@@ -41,6 +43,8 @@ export default function AiPanel() {
   };
 
   if (!status) return error ? <p className="text-sm text-red-600">{error}</p> : <p className="text-sm text-gray-500">Loading…</p>;
+  const current = status.models.find((m) => m.id === status.modelId);
+  const source: DownloadSource = (current?.sources ?? ['huggingface']).includes(pickedSource) ? pickedSource : 'huggingface';
   const pct = status.download ? Math.floor((status.download.received / status.download.total) * 100) : 0;
 
   // Not chosen yet but the model is there: the assistant is in use, so it shows as on.
@@ -71,7 +75,7 @@ export default function AiPanel() {
         <p className="text-xs text-gray-500 mt-0.5 mb-4">
           Tabrix's own AI model, trained on Tabrix questions, in two sizes ({status.license} license). It runs on this PC's
           processor: questions and answers never leave the PC. Only the model itself is downloaded once, from Tabrix's
-          repository on Hugging Face.
+          repository on Hugging Face or from Cloudflare, whichever you choose.
         </p>
         <div className="mb-4">
           <ModelChoice status={status} selected={status.modelId} disabled={!status.canManage || working || !!status.download}
@@ -108,9 +112,12 @@ export default function AiPanel() {
         ) : status.installed ? (
           <button type="button" className="btn btn-secondary" disabled={working} onClick={() => setConfirmRemove(true)}>Remove {status.model}</button>
         ) : (
-          <button type="button" className="btn btn-primary" disabled={working || status.enabled === false} data-testid="ai-download"
-            title={status.enabled === false ? 'Turn the assistant on first' : undefined}
-            onClick={() => act(() => api.post('/assistant/model/download'))}>Download {status.model} ({formatSize(status.sizeBytes)})</button>
+          <div className="space-y-3">
+            <SourceChoice model={current} value={source} onChange={setSource} disabled={working || status.enabled === false} />
+            <button type="button" className="btn btn-primary" disabled={working || status.enabled === false} data-testid="ai-download"
+              title={status.enabled === false ? 'Turn the assistant on first' : undefined}
+              onClick={() => act(() => api.post('/assistant/model/download', { source }))}>Download {status.model} ({formatSize(status.sizeBytes)})</button>
+          </div>
         )}
       </section>
 

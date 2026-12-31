@@ -7,6 +7,19 @@ All notable changes to Tabrix (formerly TallyCheck). The format follows
 
 ## [Unreleased]
 
+## [1.1.7] - 2026-12-31
+
+### Added
+- Ask Tabby's model can be downloaded from Hugging Face or from Cloudflare: the setup window and
+  Settings → AI ask where to download it from. Ask Tabby Standard is on both; Precise is on
+  Hugging Face for now. Every file is checked against the same checksum either way.
+
+### Security
+- Two-step sign-in secrets are stored encrypted (AES-256-GCM under the PC's protected
+  file-encryption key) instead of as plain text. Secrets saved before are encrypted at the next
+  start; nobody has to set up two-step sign-in again. Restoring a backup from another PC
+  re-encrypts them for this PC (D101).
+
 ### Fixed
 - Bill lines with "Show all accounts" no longer offer bank and cash accounts, and a stock
   adjustment offers only expense and equity accounts (not the bank, payroll, revenue or a
@@ -339,7 +352,8 @@ taxes for any country, foreign currencies, Sri Lankan and US payroll, products a
 bank reconciliation, imports, Shopify / WooCommerce / PayPal / Stripe connectors, the Claude
 (MCP) connector, encrypted backups, LAN mode, in-app updates and the Microsoft Store package.
 
-[Unreleased]: https://github.com/Sammysam/tabrix/compare/v1.1.6...HEAD
+[Unreleased]: https://github.com/Sammysam/tabrix/compare/v1.1.7...HEAD
+[1.1.7]: https://github.com/Sammysam/tabrix/compare/v1.1.6...v1.1.7
 [1.1.6]: https://github.com/Sammysam/tabrix/compare/v1.1.5...v1.1.6
 [1.1.5]: https://github.com/Sammysam/tabrix/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/Sammysam/tabrix/compare/v1.1.3...v1.1.4

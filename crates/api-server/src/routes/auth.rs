@@ -191,7 +191,8 @@ pub async fn setup_2fa(Books(state): Books, headers: HeaderMap) -> AppResult<Jso
         ));
     }
     let secret = totp::generate_secret();
-    users::set_two_factor_secret(&state.directory, &state.db, &user.id, &secret).await?;
+    let sealed = crate::two_factor_secrets::seal(state.files.key(), &user.id, &secret)?;
+    users::set_two_factor_secret(&state.directory, &state.db, &user.id, &sealed).await?;
     let qr_code = totp::qr_data_url(&totp::otpauth_url(&user.username, &secret))?;
     Ok(Json(json!({ "qrCode": qr_code, "secret": secret })))
 }
@@ -249,10 +250,11 @@ pub async fn enable_2fa(
     JsonBody(body): JsonBody,
 ) -> AppResult<Json<Value>> {
     let user = user_from_header(&state, &headers).await?;
-    let secret = user
+    let stored = user
         .two_factor_secret
-        .clone()
+        .as_deref()
         .ok_or_else(|| AppError::bad_request("Set up two-factor authentication first"))?;
+    let secret = crate::two_factor_secrets::open(state.files.key(), &user.id, stored)?;
     check_code(&state, local, &user, &secret, &code_of(&body))?;
     users::enable_two_factor(&state.directory, &state.db, &user.id).await?;
     let access = state.jwt.sign_for(&user.id, &user.username, Stage::Authenticated, Some(&state.company_id))?;
@@ -268,7 +270,7 @@ pub async fn verify_2fa(
 ) -> AppResult<Json<Value>> {
     let user = user_from_header(&state, &headers).await?;
     let secret = match (&user.two_factor_secret, user.is_two_factor_enabled) {
-        (Some(s), true) => s.clone(),
+        (Some(s), true) => crate::two_factor_secrets::open(state.files.key(), &user.id, s)?,
         _ => return Err(AppError::Unauthorized("2FA not configured".into())),
     };
     check_code(&state, local, &user, &secret, &code_of(&body))?;

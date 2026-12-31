@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Download, ShieldCheck, Sparkles, WifiOff } from 'lucide-react';
 import Dialog from './Dialog';
 import api, { errMsg } from '../../api/client';
-import { formatSize, type AssistantStatus } from '../../lib/assistant';
+import { formatSize, type AssistantStatus, type DownloadSource } from '../../lib/assistant';
 import ModelChoice from './ModelChoice';
+import SourceChoice from './SourceChoice';
 
 /**
  * D86: introduces the assistant and installs its model, with the person's consent.
@@ -36,6 +37,9 @@ export default function AiSetupDialog({
       ?? ok.find((m) => m.id === initial.recommendedModel) ?? ok[0] ?? initial.models[0])?.id ?? initial.modelId;
   });
   const choice = status.models.find((m) => m.id === selected);
+  const [pickedSource, setSource] = useState<DownloadSource>('huggingface');
+  // A site the chosen model isn't on falls back to Hugging Face in the choice shown.
+  const source: DownloadSource = (choice?.sources ?? ['huggingface']).includes(pickedSource) ? pickedSource : 'huggingface';
 
   const reload = useCallback(async () => {
     const { data } = await api.get<AssistantStatus>('/assistant');
@@ -57,7 +61,7 @@ export default function AiSetupDialog({
     try {
       await api.put('/assistant/preference', { enabled: true });
       if (selected !== status.modelId) await api.put('/assistant/model/choose', { id: selected });
-      if (!choice?.installed) await api.post('/assistant/model/download');
+      if (!choice?.installed) await api.post('/assistant/model/download', { source });
       await reload();
     } catch (err) {
       setError(errMsg(err, 'Could not start the download'));
@@ -136,6 +140,9 @@ export default function AiSetupDialog({
             <ModelChoice status={status} selected={status.download ? status.modelId : selected} onSelect={setSelected}
               disabled={busy || !!status.download || !status.canManage} />
           </div>
+        )}
+        {!ready && !status.download && status.canManage && !choice?.installed && (
+          <SourceChoice model={choice} value={source} onChange={setSource} disabled={busy} />
         )}
 
         {status.download && (

@@ -144,11 +144,32 @@ pub async fn preference(Books(s): Books, user: CurrentUser, parts: Parts, body: 
     })))
 }
 
-pub async fn download(Books(s): Books, user: CurrentUser, parts: Parts) -> AppResult<impl IntoResponse> {
+/// Body `{"source": "huggingface" | "cloudflare"}` (optional; Hugging Face when left out): where
+/// the person chose to download the model from.
+pub async fn download(
+    Books(s): Books,
+    user: CurrentUser,
+    parts: Parts,
+    body: JsonBody,
+) -> AppResult<impl IntoResponse> {
     manager(&user, &parts)?;
+    let source = match body.0.get("source") {
+        None | Some(Value::Null) => assistant::catalog::Source::default(),
+        Some(v) => v
+            .as_str()
+            .and_then(assistant::catalog::Source::from_id)
+            .ok_or_else(|| AppError::bad_request("source must be huggingface or cloudflare"))?,
+    };
     require_enabled(&s).await?;
     let a = service_with_model(&s).await?;
-    a.start_download();
+    let model = a.current_model();
+    if !model.on(source) {
+        return Err(AppError::bad_request(format!(
+            "{} can't be downloaded from Cloudflare yet. Choose Hugging Face.",
+            model.name
+        )));
+    }
+    a.start_download(source);
     Ok((StatusCode::ACCEPTED, Json(json!({ "name": "Started the AI model download" }))))
 }
 

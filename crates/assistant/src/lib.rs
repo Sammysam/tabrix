@@ -14,7 +14,7 @@ pub mod pc;
 pub mod phi3;
 pub mod store;
 
-use catalog::Model;
+use catalog::{Model, Source};
 use engine::{Engine, Stats};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -181,6 +181,8 @@ pub struct ModelInfo {
     pub minimum: &'static str,
     pub recommended: &'static str,
     pub installed: bool,
+    /// Where it can be downloaded from ("huggingface", "cloudflare").
+    pub sources: Vec<&'static str>,
 }
 
 #[derive(Default)]
@@ -267,13 +269,19 @@ impl Assistant {
                     minimum: m.minimum.text,
                     recommended: m.recommended.text,
                     installed: store::installed(&store::model_dir(&self.root, m), m),
+                    sources: m.sources(),
                 })
                 .collect(),
         }
     }
 
-    /// Starts the download in the background; the status shows its progress.
-    pub fn start_download(self: &Arc<Self>) {
+    /// The model chosen (the one a download fetches).
+    pub fn current_model(&self) -> Model {
+        self.model().0
+    }
+
+    /// Starts the download from `source` in the background; the status shows its progress.
+    pub fn start_download(self: &Arc<Self>, source: Source) {
         let progress = {
             let mut slot = self.slot();
             if slot.running.is_some() {
@@ -287,7 +295,7 @@ impl Assistant {
         let me = self.clone();
         let (model, dir) = self.model();
         tokio::spawn(async move {
-            let result = store::download(&dir, &model, &progress).await;
+            let result = store::download(&dir, &model, source, &progress).await;
             let mut slot = me.slot();
             slot.running = None;
             match result {

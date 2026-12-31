@@ -56142,7 +56142,7 @@ DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------
 
-serde_json 1.0.154 — MIT OR Apache-2.0
+serde_json 1.0.157 — MIT OR Apache-2.0
   https://github.com/serde-rs/json
 
   --- LICENSE-APACHE ---

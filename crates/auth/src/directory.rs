@@ -259,6 +259,33 @@ pub(crate) async fn set_password_hash_in(conn: &mut SqliteConnection, id: &str, 
     Ok(())
 }
 
+/// Rewrites the stored two-step sign-in secrets in `"people"` in one transaction: `f(id, stored)`
+/// gives the new value, or `None` to keep it (sealing them, or moving them to another key after a
+/// restore). `updatedAt` is left alone: the person changed nothing. Returns how many changed.
+pub async fn rewrite_two_factor_secrets(
+    dir: &Directory,
+    f: impl Fn(&str, &str) -> AppResult<Option<String>>,
+) -> AppResult<usize> {
+    let mut tx = dir.begin().await?;
+    let rows: Vec<(String, String)> =
+        sqlx::query_as(r#"SELECT "id", "twoFactorSecret" FROM "people" WHERE "twoFactorSecret" IS NOT NULL"#)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut changed = 0;
+    for (id, stored) in rows {
+        if let Some(new) = f(&id, &stored)? {
+            sqlx::query(r#"UPDATE "people" SET "twoFactorSecret" = ?1 WHERE "id" = ?2"#)
+                .bind(new)
+                .bind(&id)
+                .execute(&mut *tx)
+                .await?;
+            changed += 1;
+        }
+    }
+    tx.commit().await?;
+    Ok(changed)
+}
+
 pub(crate) async fn set_two_factor_secret_in(
     conn: &mut SqliteConnection,
     id: &str,

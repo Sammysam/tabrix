@@ -259,6 +259,12 @@ pub async fn open_companies(
         }
     }
     let books: Vec<&Db> = open.iter().map(|c| &c.db).collect();
+    let sealed = crate::two_factor_secrets::seal_stored(&directory, &books, files.key())
+        .await
+        .context("encrypting two-step sign-in secrets")?;
+    if sealed > 0 {
+        tracing::info!(sealed, "two-step sign-in secrets saved in plain text were encrypted");
+    }
     let report =
         auth::directory::sync(&directory, &books, complete).await.context("bringing the directory up to date")?;
     if report.added > 0 || report.removed > 0 {

@@ -13,5 +13,8 @@
 pub mod crypto;
 pub mod store;
 
-pub use crypto::{decrypt, encrypt, is_encrypted, parse_key, CryptoError, StorageKey};
+pub use crypto::{
+    decrypt, encrypt, is_encrypted, is_sealed_text, open_text, parse_key, seal_text, two_factor_context, CryptoError,
+    StorageKey, SEALED_TEXT_PREFIX,
+};
 pub use store::{FileStore, StoredFile};

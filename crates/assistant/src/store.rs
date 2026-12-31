@@ -1,6 +1,6 @@
 //! The model's files in `<data>/models/<model id>/`: is it there, download it, remove it.
 
-use crate::catalog::{Model, ModelFile};
+use crate::catalog::{Model, ModelFile, Source};
 use crate::Error;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -68,7 +68,7 @@ pub struct Progress {
 
 /// Downloads every missing file. Each goes to `<name>.part` first, is checked against its size
 /// and SHA-256, then renamed; a failed or cancelled download leaves no file with the real name.
-pub async fn download(dir: &Path, model: &Model, progress: &Progress) -> Result<(), Error> {
+pub async fn download(dir: &Path, model: &Model, source: Source, progress: &Progress) -> Result<(), Error> {
     tokio::fs::create_dir_all(dir).await.map_err(|e| Error::Download(format!("cannot create the folder: {e}")))?;
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
@@ -96,7 +96,7 @@ pub async fn download(dir: &Path, model: &Model, progress: &Progress) -> Result<
         // An older file of the same name is replaced; its note goes first, so an interrupted
         // download never leaves a note for a file that isn't there.
         let _ = tokio::fs::remove_file(checksum_note(dir, file)).await;
-        fetch(&client, file, &target, progress).await?;
+        fetch(&client, file, file.url_from(source), &target, progress).await?;
         tokio::fs::write(checksum_note(dir, file), file.sha256)
             .await
             .map_err(|e| Error::Download(format!("cannot save the checksum of {}: {e}", file.name)))?;
@@ -104,9 +104,15 @@ pub async fn download(dir: &Path, model: &Model, progress: &Progress) -> Result<
     Ok(())
 }
 
-async fn fetch(client: &reqwest::Client, file: &ModelFile, target: &Path, progress: &Progress) -> Result<(), Error> {
+async fn fetch(
+    client: &reqwest::Client,
+    file: &ModelFile,
+    url: &str,
+    target: &Path,
+    progress: &Progress,
+) -> Result<(), Error> {
     let net = |e: reqwest::Error| Error::Download(format!("{}: {}", file.name, e.without_url()));
-    let mut response = client.get(file.url).send().await.map_err(net)?;
+    let mut response = client.get(url).send().await.map_err(net)?;
     if !response.status().is_success() {
         return Err(Error::Download(format!("{}: the server answered {}", file.name, response.status())));
     }
@@ -188,7 +194,13 @@ mod tests {
         license: "MIT",
         minimum: NONE,
         recommended: NONE,
-        files: &[ModelFile { name: "w.bin", url: "http://127.0.0.1:9/w.bin", size: 5, sha256: HELLO }],
+        files: &[ModelFile {
+            name: "w.bin",
+            url: "http://127.0.0.1:9/w.bin",
+            cloudflare_url: "",
+            size: 5,
+            sha256: HELLO,
+        }],
     };
 
     #[test]
@@ -209,12 +221,12 @@ mod tests {
         let dir = tmp.path();
         // The expected file without its note: hashed, kept, no download (the address is unreachable).
         std::fs::write(dir.join("w.bin"), b"hello").expect("write");
-        download(dir, &SMALL, &Progress::default()).await.expect("kept without downloading");
+        download(dir, &SMALL, Source::HuggingFace, &Progress::default()).await.expect("kept without downloading");
         assert!(installed(dir, &SMALL));
         // Another file of the same size (an earlier model): it must be downloaded again.
         std::fs::write(dir.join("w.bin"), b"howdy").expect("write");
         std::fs::remove_file(dir.join("w.bin.sha256")).expect("rm");
-        assert!(download(dir, &SMALL, &Progress::default()).await.is_err(), "tries to download");
+        assert!(download(dir, &SMALL, Source::HuggingFace, &Progress::default()).await.is_err(), "tries to download");
         assert!(!installed(dir, &SMALL));
         assert!(!dir.join("w.bin.sha256").exists());
     }

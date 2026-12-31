@@ -3,6 +3,16 @@
 // points at the top with every release (the same points as the release notes).
 
 export const WHATS_NEW: Record<string, string[]> = {
+  '1.1.7': [
+    'Two-step sign-in secrets are now stored encrypted on this PC. Nothing to do: they are encrypted at the first start, and your authenticator app keeps working.',
+    'Ask Tabby\'s model can be downloaded from Hugging Face or from Cloudflare: choose where when you download it.',
+    'Voiding a bill, an expense or an invoice now tells you the exact date the reversal takes: the document\'s own date, or today when that date is in a locked period.',
+    'A new invoice is due in 30 days (Net 30), like a new bill; you can still change the terms.',
+    'The dashboard\'s Receivables and Payables cards stop at today like its other figures; invoices and bills dated later are named under the card.',
+    'The activity log shows a journal entry\'s amount and, when settings are saved, which settings changed.',
+    'Account lists are tidier: bill lines no longer offer bank and cash accounts, and a stock adjustment offers only expense and equity accounts.',
+    'After posting stock dated before sales already posted, the note says how to recost those sales.',
+  ],
   '1.1.6': [
     'Charts on the dashboard, reports, customer and vendor pages and pay runs: where the money goes, who owes you by age, top customers, how cash moved and more. Hover for the figures, click to open what is behind them.',
     'Several companies on one PC, with one sign-in: an administrator adds a company (status bar or File → Add a company), each with its own books, backups (and restore) and users; the company name in the status bar switches between them.',
